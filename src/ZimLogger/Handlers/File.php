@@ -52,9 +52,9 @@ class File extends aTextHandler{
         if($file === $this->open_file && is_resource($this->stream) && $this->is_same_file($file)){
             return $this->stream;
         }
-        $this->stream    = null;
-        $this->open_file = $file;
-        $this->stream    = @fopen($file,'a') ?: null;
+        $this->stream     = null;
+        $this->open_file  = $file;
+        $this->stream     = @fopen($file,'a') ?: null;
         $this->open_inode = $this->stream === null ? false : (fstat($this->stream)['ino'] ?? false);
         return $this->stream;
     }
