@@ -1,19 +1,27 @@
 {
 	"name": "director-moav/zimlogger",
 	"description": "Zim Logger is a simple log FW with 5 levels of verbosity",
-	"type": "git",
+	"type": "library",
 	"keywords": [
 		"framework",
 		"php",
 		"log"
 	],
 	"require": {
-		"php": ">=8.1.0",
-		"phpstan/phpstan": "^1.10"
+		"php": ">=8.5.14"
+	},
+	"require-dev": {
+		"phpstan/phpstan": "^2.4.1",
+		"phpunit/phpunit": "^13.5.6"
 	},
 	"autoload": {
-		"psr-0": {
-			"ZimLogger": "src/"
+		"psr-4": {
+			"ZimLogger\\": "src/ZimLogger/"
+		}
+	},
+	"autoload-dev": {
+		"psr-4": {
+			"ZimLogger\\Tests\\": "tests/"
 		}
 	},
 	"authors": [

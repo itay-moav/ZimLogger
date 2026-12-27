@@ -1,4 +1,8 @@
 parameters:
-   level: 8
-   paths:
-      - src
+    level: max
+    phpVersion: 80514
+    paths:
+        - src
+        - tests
+        - bench
+    treatPhpDocTypesAsCertain: false
