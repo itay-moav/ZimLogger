@@ -16,5 +16,7 @@ class Nan extends aLogHandler{
     }
 
     #[\Override]
-    protected function log(string $inp,Severity $severity,array $full_stack_data):void{}//abba nagila
+    protected function log(string $inp,Severity $severity,array $full_stack_data):void{
+        //abba nagila
+    }
 }

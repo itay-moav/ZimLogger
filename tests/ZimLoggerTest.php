@@ -504,6 +504,16 @@ final class ZimLoggerTest extends TestCase{
         self::assertSame(['ARRAY(1){0=>1}',print_r([1],true)],array_column($l->entries,0));
     }
 
+    public function test_nan_logs_nothing_and_never_builds_the_text():void{
+        $l     = new Nan('x',Severity::Debug);
+        $asked = false;
+        $l->full_stack_subscribe(function() use(&$asked):string{ $asked = true; return ''; },'db');
+        $this->expectOutputString('');
+        $l->debug('m'); $l->info('m',true); $l->warning('m',true); $l->error('m',true); $l->fatal('m',true);
+        self::assertFalse($l->logs(Severity::Fatal));
+        self::assertFalse($asked);
+    }
+
     /** Both are never called in normal use: MainZim is static only, and Nan stops in logs(). */
     public function test_static_class_and_sink():void{
         $constructor = new \ReflectionMethod(MainZim::class,'__construct');
