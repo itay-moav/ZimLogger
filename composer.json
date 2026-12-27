@@ -21,8 +21,16 @@
 	},
 	"autoload-dev": {
 		"psr-4": {
+			"ZimLogger\\Demo\\": "demo/src/",
 			"ZimLogger\\Tests\\": "tests/"
 		}
+	},
+	"scripts": {
+		"demo": "@php demo/run.php",
+		"demo-web": [
+			"Composer\\Config::disableProcessTimeout",
+			"@php -S 127.0.0.1:8080 -t demo/public"
+		]
 	},
 	"authors": [
 		{
