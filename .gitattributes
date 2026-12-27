@@ -1,10 +1,14 @@
-# Not installed in the apps that use this library
+# Not installed in the apps that use this library: only src, composer.json and LICENSE are
 /.gitattributes     export-ignore
 /.github            export-ignore
 /.gitignore         export-ignore
 /bench              export-ignore
+/CHANGELOG.md       export-ignore
+/CLAUDE.md          export-ignore
 /composer.lock      export-ignore
 /demo               export-ignore
 /phpstan.neon.dist  export-ignore
 /phpunit.xml.dist   export-ignore
+/README.md          export-ignore
 /tests              export-ignore
+/UPGRADE.md         export-ignore
