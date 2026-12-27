@@ -1,0 +1,25 @@
+name: CI
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          coverage: pcov
+          ini-values: pcov.directory=${{ github.workspace }} # the default is src, without the demo
+      - run: composer validate --no-check-publish
+      - run: composer install --no-interaction --no-progress
+      - name: PHPUnit, 100% line coverage
+        shell: bash # with pipefail
+        run: |
+          vendor/bin/phpunit --colors=never --coverage-text | tee "$RUNNER_TEMP/coverage.txt"
+          grep -qE '^ *Lines: +100\.00%' "$RUNNER_TEMP/coverage.txt"
+      - name: PHPStan
+        run: php -d memory_limit=1G vendor/bin/phpstan analyse --no-progress

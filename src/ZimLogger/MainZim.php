@@ -1,110 +1,63 @@
-<?php namespace ZimLogger;
+<?php
+declare(strict_types=1);
+
+namespace ZimLogger;
+
+use ZimLogger\Handlers\{aLogHandler,ColoredFile,ColoredStdout,File,FilePerSession,Nan,StdError,Stdio};
 
 /**
- * Logger Factory and manager, handles creating logs for systems and holding API for the current log.
+ * Creates handlers and holds the global one.
  */
-abstract class MainZim{
-    
+final class MainZim{
+
     /**
-     * Includes the shortcuts file, assuming the autoloader can fins this file
+     * Short names for config files. Any other name is a full class name.
+     * @var array<string,class-string<aLogHandler>>
      */
-    static public function include_shortcuts():void{
-        require __DIR__ . DIRECTORY_SEPARATOR . 'shortcuts.php';
-    }
-    
-	/**
-	 * @var \ZimLogger\Handlers\aLogHandler global/default Logger to be used in the app.
-	 * 
-	 *             To change global Logger, simply use the factory again (or just instantiate 
-	 *             the logger you want).
-	 */
-    
-    static public \ZimLogger\Handlers\aLogHandler $GlobalLogger;
-	
-	
+    private const array BUILT_IN = [
+        'coloredfile'    => ColoredFile::class,
+        'coloredstdout'  => ColoredStdout::class,
+        'file'           => File::class,
+        'filepersession' => FilePerSession::class,
+        'nan'            => Nan::class,
+        'stderror'       => StdError::class,
+        'stdio'          => Stdio::class
+    ];
+
     /**
-	 * Sets the global logger as a static member in MainZim, it is the one who will be accessible from the dbg() functions 
-	 * 
-	 * @param string $log_name		A name for the log output (for example, if this is a file log, this would be part of the file name, usage
-	 *								depends on the specific Logger class used.
-	 * @param string $logger_classname	Logger type, depends on the class names u have under the Logger folder. Use the Logger_[USE_THIS] value
-	 * 								as the available types.
-	 * @param integer $verbosity_level which type of messages do I actually log, Values are to use the constants Logger::VERBOSITY_LVL_*
-	 *								Sadly, in your environment file, you will probably need to use pure numbers, unless u include the Logger.php 
-	 *								before you load the environment values (where you should configure the system verbosity level).
-	 * @param string $endpoint     	The consumer where we write the log into, Can be a folder, db, rest server etc. If the resource you try 
-	 *                              to write into requires a more complex data structure to connect (like username + password+port) Use
-	 *                              DSN like formatted string to pass these values as one string
-	 * 
-	 * @param bool $use_low_memory_footprint This flag will prevent from a full dump of an object, as there might be huge objects which can cause out of memory errors.
-	 *                                       Flag can also be used differently in each concrete logger 
-	 *
-	 * @return \ZimLogger\Handlers\aLogHandler
-	 */
-    static public function setGlobalLogger(string $log_name,string $logger_classname,int $verbosity_level,string $endpoint='',bool $use_low_memory_footprint=false):\ZimLogger\Handlers\aLogHandler{
-	    return self::$GlobalLogger = self::factory($log_name,$logger_classname,$verbosity_level,$endpoint,$use_low_memory_footprint);
-	}
-		
-	/**
-	 * Creates a logger
-	 * 
-	 * @param string $log_name		A name for the log output (for example, if this is a file log, this would be part of the file name, usage
-	 *								depends on the specific Logger class used.
-	 * @param string $logger_classname	Logger type, depends on the class names u have under the Logger folder. Use the Logger_[USE_THIS] value
-	 * 								as the available types.
-	 * @param integer $verbosity_level which type of messages do I actually log, Values are to use the constants Logger::VERBOSITY_LVL_*
-	 *								Sadly, in your environment file, you will probably need to use pure numbers, unless u include the Logger.php
-	 *								before you load the environment values (where you should configure the system verbosity level).
-	 * @param string $endpoint     	The consumer where we write the log into, Can be a folder, db, rest server etc. If the resource you try 
-	 *                              to write into requires a more complex data structure to connect (like username + password+port) Use
-	 *                              DSN like formatted string to pass these values as one string
-	 * @param bool $use_low_memory_footprint This flag will prevent from a full dump of an object, as there might be huge objects which can cause out of memory errors.
-	 *                                       Flag can also be used differently in each concrete logger
-	 *
-	 * @return \ZimLogger\Handlers\aLogHandler
-	 */
-	static public function factory(string $log_name,string $logger_classname,int $verbosity_level,string $endpoint='',bool $use_low_memory_footprint=false):\ZimLogger\Handlers\aLogHandler{
-	    $class_name = '';
-	    if(strpos($logger_classname, '_')){
-	        $class_name = '\\' . $logger_classname;  
-	    } elseif(strpos($logger_classname, '\\') !== false){
-	        $class_name = $logger_classname;
-	    } else {
-	        $class_name = '\ZimLogger\Handlers\\' . ucfirst($logger_classname);
-	    }
-	    return new $class_name($log_name,$verbosity_level,$endpoint,$use_low_memory_footprint);
-	}
-		
-	/**
-	 * 
-	 * @param string $log_name
-	 * @param string $logger_full_classname
-	 * @param int $verbosity_level
-	 * @param string $endpoint     	The consumer where we write the log into, Can be a folder, db, rest server etc. If the resource you try 
-	 *                              to write into requires a more complex data structure to connect (like username + password+port) Use
-	 *                              DSN like formatted string to pass these values as one string
-	 * @param bool $use_low_memory_footprint
-	 * @return \ZimLogger\Handlers\aLogHandler
-	 */
-	static public function factory2(string $log_name,string $logger_full_classname,int $verbosity_level,string $endpoint='',bool $use_low_memory_footprint=false):\ZimLogger\Handlers\aLogHandler{
-	    return new $logger_full_classname($log_name,$verbosity_level,$endpoint,$use_low_memory_footprint);
-	}
-	
-	/**
-	 * Switches the current logger to use a low memory foot print.
-	 * until this becomes an issue, this value will not pass on if current logger is switched inside the same session.
-	 */
-	static public function globalLoggerUseLowMemoryFootprint():void{
-		self::$GlobalLogger->setUseLowMemoryFootprint(true);
-	}
-	
-	/**
-	 * Subscribe callable datasource to the default logger.
-	 * 
-	 * @param callable $func
-	 * @param string $label
-	 */
-	static public function full_stack_subscribe_to_default(callable $func,string $label):void{
-	    self::$GlobalLogger->full_stack_subscribe($func,$label);
-	}
+     * The logger behind dbg(), error() and the other shortcuts. Assign another handler to replace it.
+     */
+    public static aLogHandler $GlobalLogger;
+
+    private function __construct(){}
+
+    /**
+     * Loads the global functions dbg(), error() etc. Until a logger is set they write warnings and up to stderr.
+     */
+    public static function include_shortcuts():void{
+        self::$GlobalLogger ??= new StdError('zim_no_logger_set',Severity::Warning);
+        require_once __DIR__ . '/shortcuts.php';
+    }
+
+    /**
+     * @param string $handler see factory()
+     * @param int|Severity $verbosity config files use the number
+     */
+    public static function setGlobalLogger(string $log_name,string $handler,int|Severity $verbosity,string $endpoint='',bool $use_low_memory_footprint=false):aLogHandler{
+        return self::$GlobalLogger = self::factory($log_name,$handler,$verbosity,$endpoint,$use_low_memory_footprint);
+    }
+
+    /**
+     * @param string $handler a short name (File, Stdio, Nan ...) or the full class name of your own handler
+     * @param int|Severity $verbosity config files use the number
+     * @throws \InvalidArgumentException not a handler
+     * @throws \ValueError not a verbosity level
+     */
+    public static function factory(string $log_name,string $handler,int|Severity $verbosity,string $endpoint='',bool $use_low_memory_footprint=false):aLogHandler{
+        $class = self::BUILT_IN[strtolower($handler)] ?? $handler;
+        if(!is_subclass_of($class,aLogHandler::class) || new \ReflectionClass($class)->isAbstract()){
+            throw new \InvalidArgumentException("[{$handler}] is not a ZimLogger handler");
+        }
+        return new $class($log_name,is_int($verbosity) ? Severity::from($verbosity) : $verbosity,$endpoint,$use_low_memory_footprint);
+    }
 }

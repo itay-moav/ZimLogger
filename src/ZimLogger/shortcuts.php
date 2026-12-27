@@ -1,89 +1,44 @@
 <?php
-/**
- * 
- * @param mixed $var
- */
+declare(strict_types=1);
+
+use ZimLogger\{MainZim,Severity};
+
 function dbg(mixed $var):void{
-    \ZimLogger\MainZim::$GlobalLogger->debug($var);
+    MainZim::$GlobalLogger->debug($var);
 }
 
 /**
- * 
- * @param mixed $var
+ * A title line. The text is built only if debug is on.
  */
-function dbgd(mixed $var):void{
-    dbg($var);
-    die;
+function dbgn(\Stringable|string|int|float|bool|null $title):void{
+    $logger = MainZim::$GlobalLogger;
+    if($logger->logs(Severity::Debug)){
+        $logger->debug('===================' . $title . '===================');
+    }
 }
 
 /**
- * @param string|int $n
+ * A title line and then a value.
  */
-function dbgn(string|int $n):void{
-    dbg('===================' . $n . '===================');
+function dbgr(\Stringable|string|int|float|bool|null $title,mixed $var):void{
+    if(MainZim::$GlobalLogger->logs(Severity::Debug)){
+        dbgn($title);
+        dbg($var);
+    }
 }
 
-/**
- * @param string|int $n
- */
-function dbgnd(string|int $n):never{
-    dbgn($n);
-    die;
+function info(mixed $inp,bool $full_stack=false):void{
+    MainZim::$GlobalLogger->info($inp,$full_stack);
 }
 
-/**
- * @param string|int $n
- * @param mixed $var
- */
-function dbgr(string|int $n,mixed $var):void{
-    dbgn($n);
-    dbg($var);
+function warning(mixed $inp,bool $full_stack=false):void{
+    MainZim::$GlobalLogger->warning($inp,$full_stack);
 }
 
-/**
- * @param string $n
- * @param mixed $var
- */
-function dbgrd(string|int $n,mixed $var):never{
-    dbgr($n,$var);
-    die;
-}
-
-/**
- * @param mixed $inp
- */
-function debug(mixed $inp):void {
-    \ZimLogger\MainZim::$GlobalLogger->debug($inp);
-}
-
-/**
- * @param mixed $inp
- * @param bool $full_stack
- */
-function info(mixed $inp,bool $full_stack=false):void {
-    \ZimLogger\MainZim::$GlobalLogger->info($inp, $full_stack);
-}
-
-/**
- * @param mixed $inp
- * @param bool $full_stack
- */
-function warning(mixed $inp,bool $full_stack=false):void {
-    \ZimLogger\MainZim::$GlobalLogger->warning($inp, $full_stack);
-}
-
-/**
- * @param mixed $inp
- * @param bool $full_stack
- */
 function error(mixed $inp,bool $full_stack=false):void{
-    \ZimLogger\MainZim::$GlobalLogger->error($inp, $full_stack);
+    MainZim::$GlobalLogger->error($inp,$full_stack);
 }
 
-/**
- * @param mixed $inp
- * @param bool $full_stack
- */
 function fatal(mixed $inp,bool $full_stack=false):void{
-    \ZimLogger\MainZim::$GlobalLogger->fatal($inp, $full_stack);
+    MainZim::$GlobalLogger->fatal($inp,$full_stack);
 }

@@ -1,254 +1,302 @@
-<?php namespace ZimLogger\Handlers;
+<?php
+declare(strict_types=1);
+
+namespace ZimLogger\Handlers;
+
+use ZimLogger\Severity;
+
 /**
- * 
- * @author itay
+ * Decides if an entry is logged and turns the input into text. Where the text goes is up to log().
  *
+ * @phpstan-type FullStack array{session:array<mixed>,request:array<mixed>,server:array<mixed>,subscribers:array<string,string>}
  */
 abstract class aLogHandler{
-	public const	VERBOSITY_LVL_DEBUG		= 4,
-					VERBOSITY_LVL_INFO		= 3,
-					VERBOSITY_LVL_WARNING	= 2,
-					VERBOSITY_LVL_ERROR		= 1,
-					VERBOSITY_LVL_FATAL		= 0
-	;
 
-	/**
-	 * @var string $log_name Filename in case of the File* loggers
-	 */
-	protected string $log_name;
-	
-	/**
-	 * 
-	 * @var int
-	 */
-	protected int $verbosity_level;
-	
-	/**
-	 * The consumer where we write the log into, Can be a folder, db, rest server etc. If the resource you try
-	 * to write into requires a more complex data structure to connect (like username + password+port) Use
-	 * DSN like formatted string to pass these values as one string
-	 * 
-	 * @var string
-	 */
-	protected string $endpoint;     	
-	
-	/**
-	 * Whethr to print_r complex $inp or just their type.
-	 * These complex vrs can be huge (in the megs)
-	 * 
-	 * @var boolean
-	 */
-	protected bool $use_low_memory_footprint = false;
-	
-	/**
-	 * An array of callables. Each callable (by adding it to this array, the logger is subscribing to it)
-	 * will be called for log call. 
-	 * The use case is u can add a callable from your db client, redis client, solr client to printout current state of the object, for example.
-	 * 
-	 * @var array<callable>
-	 */
-	protected array $full_stack_subscribers = [];
-	
+    private const int LOW_MEMORY_LENGTH   = 1000;
+    private const int LOW_MEMORY_DEPTH    = 3;
+    private const int LOW_MEMORY_ITEMS    = 20;
+    private const int RAW_BODY_MAX_LENGTH = 65536;
+    private const int REDACT_DEPTH        = 10;
+    private const int REDACT_TEXT_DEPTH   = 20;
+    private const int MAX_NESTED_ENTRIES  = 2;
+    private const string SECRET_KEYS      = '/passw|(^|_)pass\d*$|pwd|(^|_)pw$|passphrase|passcode|credential|jwt|dsn$|secret|token|authorization|auth_digest|cookie|(api|access|private)[-_]?key/i';
+
     /**
-     * Used to add some identifier to each log.
-     * Usefull when u have different loggers that u want different 
-     * messages to be linked
-     * 
-     * @var string
+     * Links entries of different loggers. Part of the log line.
      */
     protected string $call_sig = '';
-	
+
     /**
-     * Used to add some identifier to each log.
-     * Usefull when u have different loggers that u want different 
-     * messages to be linked
-     * 
-     * @param string $call_sig
+     * @var array<string,\Closure():mixed>
      */
-    public function setCallSignature(string $call_sig):void{
-		$this->call_sig = $call_sig;
-	  }
-	  
-	/**
-	 * @param string $inp
-	 * @param int $severity
-	 * @param array<mixed> $full_stack_data
-	 */
-	abstract protected function log(string $inp,int $severity,array $full_stack_data=[]):void;
-	
-	/**
-	 * Translate to string the input, how to output? that depends on how
-	 * you implemented the `log` method
-	 *
-	 * @param mixed $inp
-	 * @param int $severity
-	 * @param bool $full_stack
-	 */
-	protected function tlog($inp,int $severity,bool $full_stack=false):void{
-	    $text_inp        = '';
-	    $full_stack_data = [];
-	    
-	    //---------------------------------------------------------------
-	    
-		if ($inp === null){
-		    $text_inp = '[NULL input]';
-			
-		}elseif($inp instanceof \Throwable){
-		    $text_inp = $inp . '';//cast to string
-			
-		}elseif(!is_string($inp) && !is_numeric($inp)){
-			if($this->use_low_memory_footprint){
-			    $text_inp = match (gettype($inp)){
-			        'array'  => 'ARRAY: ' . substr(print_r($inp,true),0,1000),
-			        'object' => 'OBJECT ['.get_class($inp).'] ' . substr(print_r($inp,true),0,1000),
-			        default  => ' GOT TYPE OF VAR [' . gettype($inp) . ']' . substr(print_r($inp,true),0,1000)
-			    };
-				
-			} else {
-			    $text_inp = print_r($inp,true);
-			}
-			
-		} else {
-		    $text_inp = $inp.'';
-		}
-		
-		//---------------------------------------------------------------
-		
-		if($full_stack){
-			$full_stack_data['session']   = $_SESSION ?? [];
-			$full_stack_data['request']   = $_REQUEST;//it is always set
-			$full_stack_data['request']['AND THE RAW BODY IS'] = file_get_contents('php://input');
-			$full_stack_data['server']    = $_SERVER;
-			$full_stack_data['subscribers']  = $this->get_full_stack_subscribers_data();
-		}
-		
-		//---------------------------------------------------------------
-		
-		$this->log($text_inp,$severity,$full_stack_data);
-	}
+    private array $full_stack_subscribers = [];
 
-	/**
-	 * @param string $log_name
-	 * @param int $verbosity_level
-	 * @param string $endpoint
-	 */
-	final public function __construct(string $log_name,int $verbosity_level,string $endpoint='',bool $use_low_memory_footprint=false){
-		$this->log_name 				= $log_name;
-		$this->verbosity_level 			= $verbosity_level;
-		$this->endpoint 		    	= $endpoint;
-		$this->use_low_memory_footprint = $use_low_memory_footprint;
-		$this->init();
-	}
-	
-	/**
-	 * A hook to add your code to run right after the constructor is done
-	 * but before it returns
-	 */
-	protected function init():void{
-	}
-	
-	/**
-	 * Subscribe external object/function with their own state so it can be added to any log entry, if
-	 * wanted
-	 * 
-	 * For example
-	 * 
-	 * class db{
-	 *    private string $last_query;
-	 *    private array  $last_result;
-	 *    
-	 *    public function send_to_log():array{
-	 *     return [
-	 *         'last_query'=>$this->last_query(),
-	 *         'last_result'=>$this->last_result()
-	 *     ];
-	 *    }
-	 * }
-	 * 
-	 * //In your bootstrap piece
-	 * $myDb = new db();
-	 * $logger->full_stack_subscribe(fn()=>$myDb->send_to_log(),'MyDB data');
-	 * 
-	 * @param callable $func
-	 * @param string $label
-	 */
-	public function full_stack_subscribe(callable $func,string $label):void{
-	    $this->full_stack_subscribers[$label] = $func;
-	}
-	
-	/**
-	 * Loops on callables and put it into an array
-	 * @return array<mixed>
-	 */
-	protected function get_full_stack_subscribers_data():array{
-	    $debug_data = [];
-	    foreach($this->full_stack_subscribers as $label=>$subscriber){
-	        $debug_data[$label] = print_r($subscriber(),true);
-	    }
-	    return $debug_data;
-	}
-	
-	/**
-	 * 
-	 * @param mixed $inp
-	 */
-	public function debug(mixed $inp):void{
-		if($this->verbosity_level >= self::VERBOSITY_LVL_DEBUG){
-			$this->tlog($inp,self::VERBOSITY_LVL_DEBUG);
-		}
-	}
-	
-	/**
-	 * 
-	 * @param mixed $inp
-	 * @param bool $full_stack
-	 */
-	public function info(mixed $inp,bool $full_stack):void{
-		if($this->verbosity_level >= self::VERBOSITY_LVL_INFO){
-			$this->tlog($inp,self::VERBOSITY_LVL_INFO,$full_stack);
-		}
-	}
-	
-	/**
-	 * 
-	 * @param mixed $inp
-	 * @param bool $full_stack
-	 */
-	public function warning(mixed $inp,bool $full_stack):void{
-		if($this->verbosity_level >= self::VERBOSITY_LVL_WARNING){
-			$this->tlog($inp,self::VERBOSITY_LVL_WARNING,$full_stack);
-		}
-	}
+    /**
+     * How many entries are being written right now. More than one means that a handler or a subscriber logs by itself.
+     * A counter and not a flag: a fatal error skips the finally block, and the shutdown function must still be able to log.
+     */
+    private int $open_entries = 0;
 
-	/**
-	 * 
-	 * @param mixed $inp
-	 * @param bool $full_stack
-	 */
-	public function error(mixed $inp,bool $full_stack):void{
-		if($this->verbosity_level >= self::VERBOSITY_LVL_ERROR){
-			$this->tlog($inp,self::VERBOSITY_LVL_ERROR,$full_stack);
-		}
-	}
-	
-	/**
-	 * 
-	 * @param mixed $inp
-	 * @param bool $full_stack
-	 */
-	public function fatal(mixed $inp,bool $full_stack):void{
-		if($this->verbosity_level >= self::VERBOSITY_LVL_FATAL){
-			$this->tlog($inp,self::VERBOSITY_LVL_FATAL,$full_stack);
-		}
-	}
-	
-	/**
-	 * This will prevent some big log dumps on crashes.
-	 * Turn this on only after memory issues are found.
-	 * 
-	 * @param bool $use_low_memory_footprint
-	 */
-	final public function setUseLowMemoryFootprint(bool $use_low_memory_footprint):void{
-		$this->use_low_memory_footprint = $use_low_memory_footprint;
-	}
+    private ?bool $debug_on = null;
+
+    /**
+     * The arguments are readonly, also in init(). Keep a value that you calculate in a property of your own.
+     *
+     * @param string $endpoint a prefix for the log name (File), a DSN, etc. Depends on the handler
+     */
+    final public function __construct(
+        protected readonly string $log_name,
+        protected readonly Severity $verbosity,
+        protected readonly string $endpoint='',
+        protected private(set) bool $use_low_memory_footprint=false
+    ){
+        $this->init();
+    }
+
+    /**
+     * Runs at the end of the constructor.
+     */
+    protected function init():void{
+    }
+
+    /**
+     * @param FullStack|array{} $full_stack_data empty if no full stack was asked for
+     */
+    abstract protected function log(string $inp,Severity $severity,array $full_stack_data):void;
+
+    /**
+     * Is this severity logged? Ask before you build an expensive message.
+     */
+    public function logs(Severity $severity):bool{
+        return $severity->value <= $this->verbosity->value;
+    }
+
+    public function debug(mixed $inp):void{
+        if($this->debug_on ??= $this->logs(Severity::Debug)){//asked only once, this is by far the most frequent call
+            $this->process($inp,Severity::Debug,false);
+        }
+    }
+
+    public function info(mixed $inp,bool $full_stack):void{
+        if($this->logs(Severity::Info)){
+            $this->process($inp,Severity::Info,$full_stack);
+        }
+    }
+
+    public function warning(mixed $inp,bool $full_stack):void{
+        if($this->logs(Severity::Warning)){
+            $this->process($inp,Severity::Warning,$full_stack);
+        }
+    }
+
+    public function error(mixed $inp,bool $full_stack):void{
+        if($this->logs(Severity::Error)){
+            $this->process($inp,Severity::Error,$full_stack);
+        }
+    }
+
+    public function fatal(mixed $inp,bool $full_stack):void{
+        if($this->logs(Severity::Fatal)){
+            $this->process($inp,Severity::Fatal,$full_stack);
+        }
+    }
+
+    final public function setCallSignature(string $call_sig):void{
+        $this->call_sig = $call_sig;
+    }
+
+    /**
+     * Describe big values in up to 1000 characters instead of dumping them.
+     */
+    final public function setUseLowMemoryFootprint(bool $use_low_memory_footprint):void{
+        $this->use_low_memory_footprint = $use_low_memory_footprint;
+    }
+
+    /**
+     * Adds the state of another object (db client, redis client) to every full stack entry:
+     * $logger->full_stack_subscribe(fn()=>$my_db->getDebugData(),'my db');
+     *
+     * @param callable():mixed $func
+     */
+    final public function full_stack_subscribe(callable $func,string $label):void{
+        $this->full_stack_subscribers[$label] = $func(...);
+    }
+
+    private function process(mixed $inp,Severity $severity,bool $full_stack):void{
+        if($this->open_entries === self::MAX_NESTED_ENTRIES){
+            return;
+        }
+        $this->open_entries++;
+        try{
+            $this->log($this->to_text($inp),$severity,$full_stack ? $this->full_stack_data() : []);
+        }catch(\Throwable $e){//the input can not be turned into text, or the handler failed. The app must go on
+            error_log('ZimLogger could not log: ' . $e::class . ': ' . $e->getMessage());
+        }finally{
+            $this->open_entries--;
+        }
+    }
+
+    private function to_text(mixed $inp):string{
+        return match(true){
+            is_string($inp)                             => $inp,
+            $inp === null                               => '[NULL input]',
+            is_int($inp), is_float($inp),
+            $inp instanceof \Throwable                  => (string)$inp,
+            $this->use_low_memory_footprint             => substr(self::short_dump($inp,self::LOW_MEMORY_DEPTH),0,self::LOW_MEMORY_LENGTH),
+            default                                     => print_r($inp,true)
+        };
+    }
+
+    /**
+     * Never walks (or copies) the whole value.
+     */
+    private static function short_dump(mixed $value,int $depth):string{
+        if(!is_array($value) && !is_object($value)){
+            return match(true){
+                is_string($value)   => substr($value,0,200),
+                is_resource($value) => print_r($value,true),
+                default             => var_export($value,true)
+            };
+        }
+        if($value instanceof \DateTimeInterface){//has no properties
+            return $value->format(DATE_ATOM);
+        }
+        $items = is_array($value) ? $value : get_mangled_object_vars($value);
+        $out   = is_array($value) ? 'ARRAY(' . count($value) . ')' : 'OBJECT [' . $value::class . ']';
+        if($depth === 0){
+            return $out;
+        }
+        $parts = [];
+        foreach($items as $key=>$item){
+            if(count($parts) === self::LOW_MEMORY_ITEMS){
+                $parts[] = '...';
+                break;
+            }
+            $parts[] = str_replace("\0",':',(string)$key) . '=>' . self::short_dump($item,$depth-1);
+        }
+        return $out . '{' . implode(', ',$parts) . '}';
+    }
+
+    /**
+     * Values of keys like password, token or cookie are always hidden, on purpose without a switch.
+     * Not covered: secrets inside a message, an object, the data of a subscriber or the text of a harmless key (see README).
+     *
+     * @return FullStack
+     */
+    private function full_stack_data():array{
+        $session = (array)($_SESSION ?? []);//some session libraries put an object there
+        $request = array_map(fn():string=>'[REDACTED]',array_intersect_key($_REQUEST,$_COOKIE)) + $_REQUEST;//without request_order in php.ini it has the cookies
+        $server  = $_SERVER;
+        $body    = (string)file_get_contents('php://input',length:self::RAW_BODY_MAX_LENGTH + 1);
+        if(strlen($body) > self::RAW_BODY_MAX_LENGTH){
+            $body = '';
+            $request['THE RAW BODY IS TOO BIG'] = $server['CONTENT_LENGTH'] ?? 'unknown size';
+        }
+        $is_secret = [];
+        $session   = self::redact($session,$is_secret,self::REDACT_DEPTH) ?? $session;
+        $request   = self::redact($request,$is_secret,self::REDACT_DEPTH) ?? $request;
+        $folders   = ['PWD'=>false,'OLDPWD'=>false];//not a password
+        $server    = self::redact_server_text(self::redact($server,$folders,self::REDACT_DEPTH) ?? $server);
+        $body      = self::redact_body($body,$is_secret);
+        $request['AND THE RAW BODY IS'] = $body;
+        return ['session'=>$session,'request'=>$request,'server'=>$server,'subscribers'=>$this->subscribers_data()];
+    }
+
+    /**
+     * @param array<mixed> $data
+     * @param array<string,bool> $is_secret keys that were checked already, big sessions repeat the same keys
+     * @param array<string,true> $parents the references we are inside of
+     * @return array<mixed>|null null if there is nothing to hide, so clean data is never copied
+     */
+    private static function redact(array $data,array &$is_secret,int $depth,array $parents=[]):?array{
+        $clean = null;
+        foreach($data as $key=>$value){
+            if(is_string($key) && ($is_secret[$key] ??= preg_match(self::SECRET_KEYS,$key) === 1)){
+                $new = '[REDACTED]';
+            }elseif(is_array($value)){
+                $id  = \ReflectionReference::fromArrayElement($data,$key)?->getId();//only a reference can lead back to a parent
+                $new = $depth > 1 && !isset($parents[$id ?? '']) ? self::redact($value,$is_secret,$depth-1,$id === null ? $parents : $parents + [$id=>true]) : '[TOO DEEP]';
+            }else{
+                continue;
+            }
+            if($new !== null){
+                if($clean === null){//value by value: a copy of $data shares its references, writing to it changes the live session
+                    $clean = [];
+                    foreach($data as $k=>$v){
+                        $clean[$k] = $v;
+                    }
+                }
+                $clean[$key] = $new;
+            }
+        }
+        return $clean;
+    }
+
+    /**
+     * The query string, the referer, argv or a database URL can have a secret inside a harmless key.
+     *
+     * @param array<mixed> $server
+     * @return array<mixed>
+     */
+    private static function redact_server_text(array $server):array{
+        $clean = [];//a new array, for the same reason as in redact()
+        foreach($server as $key=>$value){
+            $clean[$key] = match(true){
+                is_string($value) => self::redact_text($value),
+                is_array($value)  => self::redact_server_text($value),
+                default           => $value
+            };
+        }
+        return $clean;
+    }
+
+    /**
+     * Hides the value in token=value and the user and password in scheme://user:password@host.
+     */
+    private static function redact_text(string $text):string{
+        if(preg_match('/^--?([^\s=]+)=/',$text,$option) === 1 && preg_match(self::SECRET_KEYS,$option[1]) === 1){
+            return $option[0] . '[REDACTED]';//one argument is one value, also with spaces in it
+        }
+        if(str_contains($text,'://')){
+            $text = preg_replace('~://[^\s/?#]+@~','://[REDACTED]@',$text) ?? '[REDACTED]';
+        }
+        if(!str_contains($text,'=')){
+            return $text;
+        }
+        return preg_replace_callback('/([^?&;\s=]+)=([^&;\s#]*)/',static function(array $m):string{
+            $key = trim(strtr(rawurldecode($m[1]),'[]','__'),'-_');//user[pass] and --pass
+            $hide = preg_match(self::SECRET_KEYS,$key) === 1 || substr_count($m[2],'=') > self::REDACT_TEXT_DEPTH;//a visitor can send a=a=a=... to use up the memory
+            return $m[1] . '=' . ($hide ? '[REDACTED]' : self::redact_text($m[2]));
+        },$text) ?? '[REDACTED]';
+    }
+
+    /**
+     * @param array<string,bool> $is_secret
+     */
+    private static function redact_body(string $body,array &$is_secret):string{
+        if($body === ''){
+            return '';
+        }
+        $json = json_decode($body,true,flags:JSON_BIGINT_AS_STRING);
+        if(!is_array($json)){
+            return '[' . strlen($body) . ' bytes, not JSON]';//a form is already in $_REQUEST
+        }
+        $clean = self::redact($json,$is_secret,self::REDACT_DEPTH);
+        return $clean === null ? $body : (string)json_encode($clean,JSON_PARTIAL_OUTPUT_ON_ERROR);
+    }
+
+    /**
+     * @return array<string,string>
+     */
+    private function subscribers_data():array{
+        $data = [];
+        foreach($this->full_stack_subscribers as $label=>$subscriber){
+            try{
+                $data[$label] = $this->to_text($subscriber());
+            }catch(\Throwable $e){//a broken data source must not lose the log entry
+                $data[$label] = 'SUBSCRIBER FAILED: ' . $e::class . ': ' . $e->getMessage();
+            }
+        }
+        return $data;
+    }
 }

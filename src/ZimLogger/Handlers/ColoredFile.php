@@ -1,98 +1,38 @@
-<?php namespace ZimLogger\Handlers;
-class ColoredFile extends aLogHandler{
-    const   VI_COLOR__RED   = 9,
-            VI_COLOR__BLUE  = 12,
-            VI_COLOR__GREEN = 2,
-            VI_COLOR__WHITE = 14,
-            VI_COLOR__GRAY  = 7
-    ;
-    
-    /**
-     * @var array<string>
-     */
-    static private array $sql_keywords = [
-                            '/INSERT INTO/', 
-                            '/UPDATE/',
-                            '/VALUES/',
-                            '/UNION/',
-                            '/SELECT/',
-                            '/SQL_CALC_FOUND_ROWS/',
-                            '/AND/',
-                            '/FROM/',
-                            '/OR\s/',
-                            '/WHERE/',
-                            '/LIMIT/',
-                            '/OFFSET/',
-                            '/JOIN/',
-                            '/GROUP BY/',
-                            '/LEFT/',
-                            '/ON\s/',
-                            '/\sAS\s/',
-                            '/ IN /',
-                            '/DISTINCT/',
-                            '/ORDER BY/',
-                            '/SET/',
-                            '/ ASC/',
-                            '/DUPLICATE KEY/',
-                            '/BETWEEN/',
-                            '/UNIX_TIMESTAMP/',
-                            '/FROM_UNIXTIME/',
-                            '/COUNT/',
-                            '/ROUND/',
-                            '/FOUND_ROWS/',
-                            '/RAND/',
-                            '/GROUP_CONCAT/',
-                            '/CONCAT/',
-                            '/NOW/',
-                            '/TIME/'
-        
-    ];
-    
-    /**
-     * {@inheritDoc}
-     * @see \ZimLogger\Handlers\aLogHandler::init()
-     */
-    protected function init():void{
-        $this->log_name = $this->endpoint . $this->log_name . @date('m_d_Y', time()).'.log';
-	}
-	
-	/**
-	 * {@inheritDoc}
-	 * @see \ZimLogger\Handlers\aLogHandler::log()
-	 */
-	protected function log(string $inp,int $severity,array $full_stack_data = []):void{
-	    //TODO move to a formatter later.
-	    $inp = str_replace("\t","    ",$inp);
-	    if($severity == self::VERBOSITY_LVL_DEBUG){
-	        $severity_out = self::colorize($inp,self::VI_COLOR__GREEN);
-	        $inp = preg_replace(self::$sql_keywords,self::colorize("$0",self::VI_COLOR__WHITE),$inp);// var_dump($inp);
-	    }else{
-	        $severity_out = self::colorize($inp,self::VI_COLOR__RED);
-	    }
-	    	
-	    if($severity < self::VERBOSITY_LVL_INFO){
-	        $inp = $inp?:' INP IS EMPTY? ';
-	        $inp = self::colorize($inp,self::VI_COLOR__RED);
-	    }
-	    
-		$stream = fopen($this->log_name, 'a');
-		if(!$stream){
-		    throw new \Exception("Could not open log file [{$this->log_name}]");
-		}
-		fwrite($stream, "[{$severity_out}][" . self::colorize(@date('h:i:s', time()),self::VI_COLOR__GRAY) . "] " . $inp . PHP_EOL);
-		
-		if($full_stack_data){
-		    fwrite($stream, "[FULL STACK] \n" . print_r($full_stack_data,true) . PHP_EOL);
-		}
-		fclose($stream);
-	}
-	
-	/**
-	 * @param string $txt
-	 * @param int $color
-	 * @return string
-	 */
-	static private function colorize(string $txt,int $color):string{
-	    return "\033[38;5;{$color}m{$txt}\033[0m";
-	}
+<?php
+declare(strict_types=1);
+
+namespace ZimLogger\Handlers;
+
+use ZimLogger\Severity;
+
+/**
+ * For reading in a terminal. Debug entries have their SQL keywords colored.
+ */
+class ColoredFile extends File{
+
+    private const int RED   = 9,
+                      GREEN = 2,
+                      WHITE = 14,
+                      GRAY  = 7;
+
+    private const string SQL_KEYWORDS = '/\b(?:INSERT INTO|DUPLICATE KEY|GROUP BY|ORDER BY|UPDATE|VALUES|UNION|SELECT|DISTINCT|FROM|WHERE|LIMIT|OFFSET|JOIN|LEFT|BETWEEN|SET|AND|OR|ON|AS|IN|ASC|DESC|COUNT|ROUND|RAND|CONCAT|GROUP_CONCAT|SQL_CALC_FOUND_ROWS|FOUND_ROWS|UNIX_TIMESTAMP|FROM_UNIXTIME|NOW|TIME)\b/';
+
+    #[\Override]
+    protected function prefix(Severity $severity):string{
+        $severity_out = self::color((string)$severity->value,$severity === Severity::Debug ? self::GREEN : self::RED);
+        return "[{$severity_out}][" . self::color(date('H:i:s'),self::GRAY) . "] [{$this->call_sig}] ";
+    }
+
+    #[\Override]
+    protected function text(string $inp,Severity $severity):string{
+        return match($severity){
+            Severity::Debug => preg_replace(self::SQL_KEYWORDS,self::color('$0',self::WHITE),$inp) ?? $inp,
+            Severity::Info  => $inp,
+            default         => self::color($inp,self::RED)
+        };
+    }
+
+    private static function color(string $txt,int $color):string{
+        return "\033[38;5;{$color}m{$txt}\033[0m";
+    }
 }
