@@ -7,7 +7,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use ZimLogger\MainZim;
 use ZimLogger\Severity;
-use ZimLogger\Handlers\{aLogHandler,ColoredFile,ColoredStdout,File,Nan,Stdio};
+use ZimLogger\Handlers\{aLogHandler,ColoredFile,ColoredStdout,File,FilePerSession,Nan,StdError,Stdio};
 
 final class ZimLoggerTest extends TestCase{
     private string $dir;
@@ -120,15 +120,6 @@ final class ZimLoggerTest extends TestCase{
         (new File($this->dir . 'whole_',Severity::Debug))->debug('m');
         self::assertFileExists($this->dir . 'n_' . date('m_d_Y') . '.log');
         self::assertFileExists($this->dir . 'whole_' . date('m_d_Y') . '.log');
-    }
-
-    public function test_new_day_gives_a_new_file():void{
-        $l = new File('d_',Severity::Debug,$this->dir);
-        date_default_timezone_set('Pacific/Kiritimati');//UTC+14
-        $l->debug('a');
-        date_default_timezone_set('Pacific/Niue');//UTC-11, always another date
-        $l->debug('b');
-        self::assertCount(2,glob($this->dir . 'd_*') ?: []);
     }
 
     public function test_deleted_file_is_created_again():void{
@@ -342,5 +333,289 @@ final class ZimLoggerTest extends TestCase{
         dbg('a'); dbgn(1.5); dbgr('t',[1]); info('i'); warning('w'); error('e'); fatal('f');
         $line = '===================';
         self::assertSame(['a',"{$line}1.5{$line}","{$line}t{$line}",print_r([1],true),'i','w','e','f'],array_column($l->entries,0));
+    }
+
+    /** It is always between 13:00 and 19:59 in the zone that is set here. */
+    private function make_it_afternoon():void{
+        foreach(range(-12,12) as $offset){
+            date_default_timezone_set(sprintf('Etc/GMT%+d',$offset));
+            if(date('G') === '15'){
+                return;
+            }
+        }
+    }
+
+    /** @return iterable<string,array{class-string<File>}> */
+    public static function file_handlers():iterable{
+        yield 'File'           => [File::class];
+        yield 'ColoredFile'    => [ColoredFile::class];
+        yield 'FilePerSession' => [FilePerSession::class];
+    }
+
+    /** @param class-string<File> $class */
+    #[DataProvider('file_handlers')]
+    public function test_file_handlers_print_24_hour_time(string $class):void{
+        $this->make_it_afternoon();
+        (new $class('t_',Severity::Debug,$this->dir))->error('m',false);
+        self::assertMatchesRegularExpression('/^\[1\]\[1[3-9]:\d\d:\d\d\] \[\] m$/',trim((string)preg_replace('/\033\[[\d;]*m/','',$this->content())));
+    }
+
+    public function test_stderror_prints_the_file_line_with_24_hour_time():void{
+        $this->make_it_afternoon();
+        $l = new StdError('x',Severity::Debug);
+        $l->setCallSignature('sig');
+        $written = FakeStream::replace_php('',fn()=>$l->error('m',false));
+        self::assertMatchesRegularExpression('/^\[1\]\[1[3-9]:\d\d:\d\d\] \[sig\] m\R$/',$written);
+    }
+
+    /** @param class-string<File> $class */
+    #[DataProvider('file_handlers')]
+    public function test_new_day_gives_a_new_file(string $class):void{
+        $l = new $class('d_',Severity::Debug,$this->dir);
+        date_default_timezone_set('Pacific/Kiritimati');
+        $l->debug('a');
+        date_default_timezone_set('Pacific/Niue');
+        $l->debug('b');
+        self::assertCount(2,glob($this->dir . '*d_*') ?: []);
+    }
+
+    public function test_locked_file_does_not_block():void{
+        $lock = fopen($this->dir . 'l_' . date('m_d_Y') . '.log','a');
+        self::assertIsResource($lock);
+        self::assertTrue(flock($lock,LOCK_EX));
+        $code = 'require "' . dirname(__DIR__) . '/vendor/autoload.php"; (new ZimLogger\Handlers\File("l_",ZimLogger\Severity::Debug,"' . $this->dir . '"))->debug("not blocked");';
+        $p = proc_open([PHP_BINARY,'-r',$code],[],$pipes);
+        self::assertIsResource($p);
+        $give_up = microtime(true) + 5;
+        while(($running = proc_get_status($p)['running']) && microtime(true) < $give_up){
+            usleep(10000);
+        }
+        if($running){
+            proc_terminate($p,9);
+        }
+        proc_close($p);
+        fclose($lock);
+        self::assertFalse($running,'the logger waits for a lock');
+        self::assertStringContainsString('not blocked',$this->content());
+    }
+
+    /** Another process rotates the log and creates the new file before our next entry, so only the inode tells. */
+    public function test_file_that_was_replaced_by_another_process_is_opened_again():void{
+        $l = new File('i_',Severity::Debug,$this->dir);
+        $l->debug('one');
+        $l->debug('two');
+        $file = $this->dir . 'i_' . date('m_d_Y') . '.log';
+        self::assertGreaterThan(0,filesize($file));//an app that asks for the size: PHP now remembers the stat of the file
+        //no exec() and no assert before the next entry, both can empty the stat cache of PHP
+        $p = proc_open(['sh','-c','mv "$1" "$2" && touch "$1"','sh',$file,$this->dir . 'rotated'],[],$pipes);
+        $exit_code = is_resource($p) ? proc_close($p) : -1;
+        $l->debug('three');
+        self::assertSame(0,$exit_code);
+        self::assertStringEndsWith('three' . PHP_EOL,(string)file_get_contents($file));
+        self::assertStringEndsWith('two' . PHP_EOL,(string)file_get_contents($this->dir . 'rotated'));
+    }
+
+    public function test_entry_that_does_not_fit_on_the_disk_goes_to_the_php_error_log():void{
+        $old = (string)ini_set('error_log',$this->dir . 'php_errors');
+        stream_wrapper_register('zimfull',FakeStream::class);
+        FakeStream::$written  = '';
+        FakeStream::$capacity = 10;
+        try{
+            (new File('x',Severity::Debug,'zimfull://'))->error('lost?',false);
+        }finally{
+            stream_wrapper_unregister('zimfull');
+            ini_set('error_log',$old);
+        }
+        self::assertSame(10,strlen(FakeStream::$written));
+        self::assertStringContainsString('lost?',$this->content());
+    }
+
+    /** @return iterable<string,array{string,string}> */
+    public static function bodies():iterable{
+        yield 'secret in JSON' => ['{"password":"s1","user":{"id":12345678901234567890}}','{"password":"[REDACTED]","user":{"id":"12345678901234567890"}}'];
+        yield 'clean JSON'     => ['{ "id": 1 }','{ "id": 1 }'];
+        yield 'not JSON'       => ['password=s1','[11 bytes, not JSON]'];
+        yield 'empty'          => ['',''];
+        yield 'too big'        => ['["' . str_repeat('a',65536) . '"]',''];
+    }
+
+    #[DataProvider('bodies')]
+    public function test_raw_body(string $body,string $expected):void{
+        $_SERVER['CONTENT_LENGTH'] = (string)strlen($body);
+        $l = new SpyHandler('x',Severity::Debug);
+        FakeStream::replace_php($body,fn()=>$l->error('m',true));
+        $request = (array)($l->entries[0][2]['request'] ?? []);
+        self::assertSame($expected,$request['AND THE RAW BODY IS']);
+        self::assertSame(strlen($body) > 65536 ? (string)strlen($body) : null,$request['THE RAW BODY IS TOO BIG'] ?? null);
+    }
+
+    public function test_every_kind_of_secret_key_is_redacted():void{
+        $keys = ['password','passwd','pass','user_pass','db_pwd','PHP_AUTH_PW','passphrase','client_secret','csrf_token','HTTP_AUTHORIZATION',
+                 'HTTP_COOKIE','apikey','api_key','X-Api-Key','privatekey','private_key','private-key',
+                 'pw','pass1','passcode','credentials','jwt','access_key','PHP_AUTH_DIGEST','MAILER_DSN'];
+        $_REQUEST = array_fill_keys($keys,'visible');
+        $l = new SpyHandler('x',Severity::Debug);
+        $l->error('m',true);
+        $request = (array)($l->entries[0][2]['request'] ?? []);
+        unset($request['AND THE RAW BODY IS']);
+        self::assertSame(array_fill_keys($keys,'[REDACTED]'),$request);
+    }
+
+    public function test_include_shortcuts_keeps_the_logger_that_is_set():void{
+        $l = MainZim::setGlobalLogger('x','Nan',4);
+        MainZim::include_shortcuts();
+        self::assertSame($l,MainZim::$GlobalLogger);
+    }
+
+    /** @return iterable<string,array{Severity,string,string}> */
+    public static function colors():iterable{
+        yield 'debug'   => [Severity::Debug,'0;39',"\033[38;5;2m4\033[0m|m"];
+        yield 'info'    => [Severity::Info,'1;35',"\033[38;5;9m3\033[0m|m"];
+        yield 'warning' => [Severity::Warning,'1;33',"\033[38;5;9m2\033[0m|\033[38;5;9mm\033[0m"];
+        yield 'error'   => [Severity::Error,'1;31',"\033[38;5;9m1\033[0m|\033[38;5;9mm\033[0m"];
+        yield 'fatal'   => [Severity::Fatal,'0;31',"\033[38;5;9m0\033[0m|\033[38;5;9mm\033[0m"];
+    }
+
+    #[DataProvider('colors')]
+    public function test_color_of_every_severity(Severity $severity,string $stdout_color,string $file_parts):void{
+        $handlers = [new ColoredStdout('x',Severity::Debug),new ColoredFile('c_',Severity::Debug,$this->dir)];
+        $this->expectOutputString("\033[{$stdout_color}m[{$severity->value}] m\033[0m" . PHP_EOL);
+        foreach($handlers as $l){
+            match($severity){
+                Severity::Debug   => $l->debug('m'),
+                Severity::Info    => $l->info('m',false),
+                Severity::Warning => $l->warning('m',false),
+                Severity::Error   => $l->error('m',false),
+                Severity::Fatal   => $l->fatal('m',false)
+            };
+        }
+        [$number,$message] = explode('|',$file_parts);
+        $line = $this->content();
+        self::assertStringStartsWith("[{$number}][",$line);
+        self::assertStringEndsWith("] [] {$message}" . PHP_EOL,$line);
+    }
+
+    public function test_low_memory_mode_can_be_switched():void{
+        $l = new SpyHandler('x',Severity::Debug);
+        $l->setUseLowMemoryFootprint(true);
+        $l->debug([1]);
+        $l->setUseLowMemoryFootprint(false);
+        $l->debug([1]);
+        self::assertSame(['ARRAY(1){0=>1}',print_r([1],true)],array_column($l->entries,0));
+    }
+
+    /** Both are never called in normal use: MainZim is static only, and Nan stops in logs(). */
+    public function test_static_class_and_sink():void{
+        $constructor = new \ReflectionMethod(MainZim::class,'__construct');
+        self::assertTrue($constructor->isPrivate());
+        $constructor->invoke(new \ReflectionClass(MainZim::class)->newInstanceWithoutConstructor());
+        $this->expectOutputString('');
+        new \ReflectionMethod(Nan::class,'log')->invoke(new Nan('x',Severity::Debug),'m',Severity::Fatal,[]);
+    }
+
+    /** @return iterable<string,array{string,string}> */
+    public static function server_texts():iterable{
+        yield 'query'        => ['a=1&access_token=s1&b=2','a=1&access_token=[REDACTED]&b=2'];
+        yield 'url'          => ['https://x.y/z?token=s1#top','https://x.y/z?token=[REDACTED]#top'];
+        yield 'array field'  => ['user%5Bpass%5D=s1&user[pass]=s2','user%5Bpass%5D=[REDACTED]&user[pass]=[REDACTED]'];
+        yield 'inner url'    => ['next=/a?token=s1','next=/a?token=[REDACTED]'];
+        yield 'database'     => ['mysql://root:s1@s2@db:3306/shop','mysql://[REDACTED]@db:3306/shop'];
+        yield 'pdo'          => ['mysql:host=db;password=s1','mysql:host=db;password=[REDACTED]'];
+        yield 'mail in path' => ['https://x.y/u/me@z.com?q=a=b','https://x.y/u/me@z.com?q=a=b'];
+        yield 'plain'        => ['text/html;q=0.9, */*','text/html;q=0.9, */*'];
+    }
+
+    #[DataProvider('server_texts')]
+    public function test_secrets_inside_server_values_are_redacted(string $text,string $expected):void{
+        $live = ['argv'=>['x.php','--password=s1'],'URL'=>$text,'argc'=>2,'PWD'=>'/app'];
+        $_SERVER = $live;
+        $url = &$_SERVER['URL'];
+        $l = new SpyHandler('x',Severity::Debug);
+        $l->error('m',true);
+        self::assertSame(['argv'=>['x.php','--password=[REDACTED]'],'URL'=>$expected,'argc'=>2,'PWD'=>'/app'],$l->entries[0][2]['server'] ?? null);
+        self::assertSame($live,$_SERVER);
+        self::assertSame($text,$url);
+    }
+
+    public function test_cookies_in_the_request_are_redacted():void{
+        $_COOKIE  = ['PHPSESSID'=>'s1'];
+        $_REQUEST = ['drink'=>'tea','PHPSESSID'=>'s1'];
+        $l = new SpyHandler('x',Severity::Debug);
+        try{
+            $l->error('m',true);
+        }finally{
+            $_COOKIE = [];
+        }
+        self::assertEquals(['drink'=>'tea','PHPSESSID'=>'[REDACTED]','AND THE RAW BODY IS'=>''],$l->entries[0][2]['request'] ?? null);
+    }
+
+    public function test_redaction_stops_after_10_levels():void{
+        $_SESSION = ['bottom'=>1];
+        for($i=0;$i<12;$i++){
+            $_SESSION = ['a'=>$_SESSION];
+        }
+        $l = new SpyHandler('x',Severity::Debug);
+        $l->error('m',true);
+        $dump = print_r($l->entries[0][2]['session'] ?? null,true);
+        self::assertStringContainsString('[TOO DEEP]',$dump);
+        self::assertStringNotContainsString('bottom',$dump);
+    }
+
+    /** Every child refers to its parent. Without a check each level multiplies the size by the number of children. */
+    public function test_session_with_many_loops_stays_small():void{
+        $tree = $children = [];
+        for($i=0;$i<20;$i++){
+            $children[] = ['id'=>$i,'parent'=>&$tree];
+        }
+        $tree = ['children'=>$children];
+        $_SESSION = ['tree'=>&$tree];
+        $l = new File('t_',Severity::Debug,$this->dir);
+        $l->error('m',true);
+        self::assertLessThan(100_000,strlen($this->content()));
+        self::assertStringContainsString('[id] => 19',$this->content());
+    }
+
+    public function test_session_that_is_an_object():void{
+        $GLOBALS['_SESSION'] = new \ArrayObject(['name'=>'dana','token'=>'s1']);
+        $l = new SpyHandler('x',Severity::Debug);
+        $l->error('m',true);
+        self::assertSame(['name'=>'dana','token'=>'[REDACTED]'],$l->entries[0][2]['session'] ?? null);
+    }
+
+    public function test_input_that_can_not_be_text_does_not_break_the_app():void{
+        $old = (string)ini_set('error_log',$this->dir . 'php_errors');
+        $l   = new SpyHandler('x',Severity::Debug);
+        try{
+            $l->error(new class extends \Exception{
+                public function __toString():string{ throw new \LogicException('no text'); }
+            },false);
+            $l->error('next',false);
+        }finally{
+            ini_set('error_log',$old);
+        }
+        self::assertSame(['next'],array_column($l->entries,0));
+        self::assertStringContainsString('ZimLogger could not log: LogicException: no text',$this->content());
+    }
+
+    public function test_closed_stderr_is_silent():void{
+        $code = 'require "' . dirname(__DIR__) . '/vendor/autoload.php"; fclose(STDERR); (new ZimLogger\Handlers\StdError("x",ZimLogger\Severity::Debug))->debug("m"); echo "alive";';
+        $p = proc_open(['sh','-c','exec "$0" -d display_errors=1 -d log_errors=0 -r "$1" 2>&-',PHP_BINARY,$code],[1=>['pipe','w']],$pipes);
+        self::assertIsResource($p);
+        self::assertSame('alive',stream_get_contents($pipes[1]));
+        proc_close($p);
+    }
+
+    public function test_handler_may_decide_in_logs_with_values_from_init():void{
+        $l = new class('x',Severity::Fatal) extends File{
+            private bool $on;
+            #[\Override]
+            protected function init():void{ $this->on = true; }
+            #[\Override]
+            public function logs(Severity $severity):bool{ return $this->on; }
+            #[\Override]
+            protected function write(string $entry):void{ echo $entry; }
+        };
+        $this->expectOutputRegex('/\[4\].* m/');
+        $l->debug('m');
     }
 }

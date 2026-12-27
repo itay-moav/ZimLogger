@@ -18,7 +18,7 @@ abstract class aLogHandler{
     private const int RAW_BODY_MAX_LENGTH = 65536;
     private const int REDACT_DEPTH        = 10;
     private const int MAX_NESTED_ENTRIES  = 2;
-    private const string SECRET_KEYS      = '/passw|(^|_)pass$|pwd|_pw$|passphrase|secret|token|authorization|cookie|api[-_]?key|private[-_]?key/i';
+    private const string SECRET_KEYS      = '/passw|(^|_)pass\d*$|pwd|(^|_)pw$|passphrase|passcode|credential|jwt|dsn$|secret|token|authorization|auth_digest|cookie|(api|access|private)[-_]?key/i';
 
     /**
      * Links entries of different loggers. Part of the log line.
@@ -36,7 +36,7 @@ abstract class aLogHandler{
      */
     private int $open_entries = 0;
 
-    private readonly bool $debug_on;
+    private ?bool $debug_on = null;
 
     /**
      * The arguments are readonly, also in init(). Keep a value that you calculate in a property of your own.
@@ -49,7 +49,6 @@ abstract class aLogHandler{
         protected readonly string $endpoint='',
         protected private(set) bool $use_low_memory_footprint=false
     ){
-        $this->debug_on = $this->logs(Severity::Debug);
         $this->init();
     }
 
@@ -72,7 +71,7 @@ abstract class aLogHandler{
     }
 
     public function debug(mixed $inp):void{
-        if($this->debug_on){//calculated once, this is by far the most frequent call
+        if($this->debug_on ??= $this->logs(Severity::Debug)){//asked only once, this is by far the most frequent call
             $this->process($inp,Severity::Debug,false);
         }
     }
@@ -129,6 +128,8 @@ abstract class aLogHandler{
         $this->open_entries++;
         try{
             $this->log($this->to_text($inp),$severity,$full_stack ? $this->full_stack_data() : []);
+        }catch(\Throwable $e){//the input can not be turned into text, or the handler failed. The app must go on
+            error_log('ZimLogger could not log: ' . $e::class . ': ' . $e->getMessage());
         }finally{
             $this->open_entries--;
         }
@@ -177,13 +178,13 @@ abstract class aLogHandler{
 
     /**
      * Values of keys like password, token or cookie are always hidden, on purpose without a switch.
-     * Not covered: secrets inside a message, an object or the data of a subscriber.
+     * Not covered: secrets inside a message, an object, the data of a subscriber or the text of a harmless key (see README).
      *
      * @return FullStack
      */
     private function full_stack_data():array{
-        $session = $_SESSION ?? [];
-        $request = $_REQUEST;
+        $session = (array)($_SESSION ?? []);//some session libraries put an object there
+        $request = array_map(fn():string=>'[REDACTED]',array_intersect_key($_REQUEST,$_COOKIE)) + $_REQUEST;//without request_order in php.ini it has the cookies
         $server  = $_SERVER;
         $body    = (string)file_get_contents('php://input',length:self::RAW_BODY_MAX_LENGTH + 1);
         if(strlen($body) > self::RAW_BODY_MAX_LENGTH){
@@ -193,7 +194,8 @@ abstract class aLogHandler{
         $is_secret = [];
         $session   = self::redact($session,$is_secret,self::REDACT_DEPTH) ?? $session;
         $request   = self::redact($request,$is_secret,self::REDACT_DEPTH) ?? $request;
-        $server    = self::redact($server,$is_secret,self::REDACT_DEPTH) ?? $server;
+        $folders   = ['PWD'=>false,'OLDPWD'=>false];//not a password
+        $server    = self::redact_server_text(self::redact($server,$folders,self::REDACT_DEPTH) ?? $server);
         $body      = self::redact_body($body,$is_secret);
         $request['AND THE RAW BODY IS'] = $body;
         return ['session'=>$session,'request'=>$request,'server'=>$server,'subscribers'=>$this->subscribers_data()];
@@ -202,15 +204,17 @@ abstract class aLogHandler{
     /**
      * @param array<mixed> $data
      * @param array<string,bool> $is_secret keys that were checked already, big sessions repeat the same keys
+     * @param array<string,true> $parents the references we are inside of
      * @return array<mixed>|null null if there is nothing to hide, so clean data is never copied
      */
-    private static function redact(array $data,array &$is_secret,int $depth):?array{
+    private static function redact(array $data,array &$is_secret,int $depth,array $parents=[]):?array{
         $clean = null;
         foreach($data as $key=>$value){
             if(is_string($key) && ($is_secret[$key] ??= preg_match(self::SECRET_KEYS,$key) === 1)){
                 $new = '[REDACTED]';
             }elseif(is_array($value)){
-                $new = $depth > 1 ? self::redact($value,$is_secret,$depth-1) : '[TOO DEEP]';
+                $id  = \ReflectionReference::fromArrayElement($data,$key)?->getId();//only a reference can lead back to a parent
+                $new = $depth > 1 && !isset($parents[$id ?? '']) ? self::redact($value,$is_secret,$depth-1,$id === null ? $parents : $parents + [$id=>true]) : '[TOO DEEP]';
             }else{
                 continue;
             }
@@ -225,6 +229,40 @@ abstract class aLogHandler{
             }
         }
         return $clean;
+    }
+
+    /**
+     * The query string, the referer, argv or a database URL can have a secret inside a harmless key.
+     *
+     * @param array<mixed> $server
+     * @return array<mixed>
+     */
+    private static function redact_server_text(array $server):array{
+        $clean = [];//a new array, for the same reason as in redact()
+        foreach($server as $key=>$value){
+            $clean[$key] = match(true){
+                is_string($value) => self::redact_text($value),
+                is_array($value)  => self::redact_server_text($value),
+                default           => $value
+            };
+        }
+        return $clean;
+    }
+
+    /**
+     * Hides the value in token=value and the user and password in scheme://user:password@host.
+     */
+    private static function redact_text(string $text):string{
+        if(str_contains($text,'://')){
+            $text = preg_replace('~://[^\s/?#]+@~','://[REDACTED]@',$text) ?? '[REDACTED]';
+        }
+        if(!str_contains($text,'=')){
+            return $text;
+        }
+        return preg_replace_callback('/([^?&;\s=]+)=([^&;\s#]*)/',static function(array $m):string{
+            $key = trim(strtr(rawurldecode($m[1]),'[]','__'),'-_');//user[pass] and --pass
+            return $m[1] . '=' . (preg_match(self::SECRET_KEYS,$key) === 1 ? '[REDACTED]' : self::redact_text($m[2]));
+        },$text) ?? '[REDACTED]';
     }
 
     /**

@@ -54,7 +54,7 @@ final class MainZim{
      * @throws \ValueError not a verbosity level
      */
     public static function factory(string $log_name,string $handler,int|Severity $verbosity,string $endpoint='',bool $use_low_memory_footprint=false):aLogHandler{
-        $class = self::BUILT_IN[strtolower($handler)] ?? ltrim($handler,'\\');
+        $class = self::BUILT_IN[strtolower($handler)] ?? $handler;
         if(!is_subclass_of($class,aLogHandler::class) || new \ReflectionClass($class)->isAbstract()){
             throw new \InvalidArgumentException("[{$handler}] is not a ZimLogger handler");
         }
