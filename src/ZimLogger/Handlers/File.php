@@ -3,27 +3,23 @@ declare(strict_types=1);
 
 namespace ZimLogger\Handlers;
 
-use ZimLogger\Severity;
+/**
+ * One file per day: {endpoint}{log name}{m_d_Y}.log. The endpoint is a plain prefix, end a folder with a slash.
+ */
+class File extends aTextHandler{
 
-class File extends aLogHandler{
+    /**
+     * Asked for every entry, so the name may change while the process runs.
+     */
+    protected function file_name():string{
+        return $this->endpoint . $this->log_name . date('m_d_Y') . '.log';
+    }
 
-    protected string $file_name = '';
-    
     #[\Override]
-    protected function init():void{
-        $this->file_name = $this->endpoint . $this->log_name . date('m_d_Y') . '.log';
-	}
-	
-    #[\Override]
-    protected function log(string $inp,Severity $severity,array $full_stack_data):void{
-		$stream = fopen($this->file_name, 'a');
-		if(!$stream){
-		    throw new \Exception("Could not open [{$this->file_name}]");
-		}
-		fwrite($stream, "[{$severity->value}][".date('h:i:s')."] [{$this->call_sig}] ".$inp.PHP_EOL);
-		if($full_stack_data){
-		    fwrite($stream, "[FULL STACK] \n" . print_r($full_stack_data,true) . PHP_EOL);
-		}
-		fclose($stream);
-	}
+    protected function write(string $entry):void{
+        $file = $this->file_name();
+        if(file_put_contents($file,$entry,FILE_APPEND) === false){
+            throw new \Exception("Could not write [{$file}]");
+        }
+    }
 }

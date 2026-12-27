@@ -5,18 +5,22 @@ namespace ZimLogger\Handlers;
 
 use ZimLogger\Severity;
 
-class ColoredStdout extends aLogHandler{
-   
+class ColoredStdout extends Stdio{
+
     #[\Override]
-    protected function log(string $inp,Severity $severity,array $full_stack_data):void{
-	    $color = match($severity){
-	        Severity::Debug   => "\033[0;39m",//terminal default
-	        Severity::Info    => "\033[1;35m",//light purple
-	        Severity::Warning => "\033[1;33m",//yellow
-	        Severity::Error   => "\033[1;31m",//light red
-	        Severity::Fatal   => "\033[0;31m" //red
-	    };
-	    echo "{$color}[{$severity->value}] {$inp}\n","\033[0;39m";
-	}
-	
+    protected function prefix(Severity $severity):string{
+        $color = match($severity){
+            Severity::Debug   => '0;39',//terminal default
+            Severity::Info    => '1;35',//light purple
+            Severity::Warning => '1;33',//yellow
+            Severity::Error   => '1;31',//light red
+            Severity::Fatal   => '0;31' //red
+        };
+        return "\033[{$color}m[{$severity->value}] ";
+    }
+
+    #[\Override]
+    protected function text(string $inp,Severity $severity):string{
+        return "{$inp}\033[0m";
+    }
 }

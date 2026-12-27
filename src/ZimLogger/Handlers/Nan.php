@@ -7,13 +7,16 @@ use ZimLogger\Severity;
 
 /**
  * Not a real logger -> this is a sink
- * 
- * @author itaymoav
  */
 class Nan extends aLogHandler{
-    	
+
+    #[\Override]
+    public function logs(Severity $severity):bool{
+        return false;
+    }
+
     #[\Override]
     protected function log(string $inp,Severity $severity,array $full_stack_data):void{
         //abba nagila
-	}
+    }
 }

@@ -5,15 +5,18 @@ namespace ZimLogger\Handlers;
 
 use ZimLogger\Severity;
 
-class Stdio extends aLogHandler{
-    
+/**
+ * Prints the message only, for scripts that a person runs.
+ */
+class Stdio extends aTextHandler{
+
     #[\Override]
-    protected function log(string $inp,Severity $severity,array $full_stack_data):void{
-		echo $inp . "\n";
-		if($full_stack_data){
-		    echo "=============================== FULL STACK ======================================\n";
-		    print_r($full_stack_data);
-		}
-		
-	}
+    protected function prefix(Severity $severity):string{
+        return '';
+    }
+
+    #[\Override]
+    protected function write(string $entry):void{
+        echo $entry;
+    }
 }
