@@ -1,26 +1,26 @@
-<?php namespace ZimLogger\Handlers;
+<?php
+declare(strict_types=1);
+
+namespace ZimLogger\Handlers;
+
+use ZimLogger\Severity;
+
 class File extends aLogHandler{
+
+    protected string $file_name = '';
     
-    /**
-     * {@inheritDoc}
-     * @see \ZimLogger\Handlers\aLogHandler::init()
-     */
+    #[\Override]
     protected function init():void{
-        $this->log_name = $this->endpoint . $this->log_name . @date('m_d_Y', time()).'.log';
+        $this->file_name = $this->endpoint . $this->log_name . date('m_d_Y') . '.log';
 	}
 	
-	/**
-	 * @throws \Exception
-	 * 
-	 * {@inheritDoc}
-	 * @see \ZimLogger\Handlers\aLogHandler::log()
-	 */
-	protected function log(string $inp,int $severity,array $full_stack_data = []):void{
-		$stream = fopen($this->log_name, 'a');
+    #[\Override]
+    protected function log(string $inp,Severity $severity,array $full_stack_data):void{
+		$stream = fopen($this->file_name, 'a');
 		if(!$stream){
-		    throw new \Exception("Could not open [{$this->log_name}]");
+		    throw new \Exception("Could not open [{$this->file_name}]");
 		}
-		fwrite($stream, "[{$severity}][".@date('h:i:s', time())."] [{$this->call_sig}] ".$inp.PHP_EOL);
+		fwrite($stream, "[{$severity->value}][".date('h:i:s')."] [{$this->call_sig}] ".$inp.PHP_EOL);
 		if($full_stack_data){
 		    fwrite($stream, "[FULL STACK] \n" . print_r($full_stack_data,true) . PHP_EOL);
 		}

@@ -1,51 +1,20 @@
-<?php namespace ZimLogger\Handlers;
+<?php
+declare(strict_types=1);
+
+namespace ZimLogger\Handlers;
+
+use ZimLogger\Severity;
+
 /**
- * 
- * @author itay
- *
+ * @phpstan-type FullStack array{session:array<mixed>,request:array<mixed>,server:array<mixed>,subscribers:array<string,string>}
  */
 abstract class aLogHandler{
-	public const	VERBOSITY_LVL_DEBUG		= 4,
-					VERBOSITY_LVL_INFO		= 3,
-					VERBOSITY_LVL_WARNING	= 2,
-					VERBOSITY_LVL_ERROR		= 1,
-					VERBOSITY_LVL_FATAL		= 0
-	;
-
-	/**
-	 * @var string $log_name Filename in case of the File* loggers
-	 */
-	protected string $log_name;
-	
-	/**
-	 * 
-	 * @var int
-	 */
-	protected int $verbosity_level;
-	
-	/**
-	 * The consumer where we write the log into, Can be a folder, db, rest server etc. If the resource you try
-	 * to write into requires a more complex data structure to connect (like username + password+port) Use
-	 * DSN like formatted string to pass these values as one string
-	 * 
-	 * @var string
-	 */
-	protected string $endpoint;     	
-	
-	/**
-	 * Whethr to print_r complex $inp or just their type.
-	 * These complex vrs can be huge (in the megs)
-	 * 
-	 * @var boolean
-	 */
-	protected bool $use_low_memory_footprint = false;
-	
 	/**
 	 * An array of callables. Each callable (by adding it to this array, the logger is subscribing to it)
 	 * will be called for log call. 
 	 * The use case is u can add a callable from your db client, redis client, solr client to printout current state of the object, for example.
 	 * 
-	 * @var array<callable>
+	 * @var array<string,\Closure():mixed>
 	 */
 	protected array $full_stack_subscribers = [];
 	
@@ -70,21 +39,15 @@ abstract class aLogHandler{
 	  }
 	  
 	/**
-	 * @param string $inp
-	 * @param int $severity
-	 * @param array<mixed> $full_stack_data
+	 * @param FullStack|array{} $full_stack_data empty if no full stack was asked for
 	 */
-	abstract protected function log(string $inp,int $severity,array $full_stack_data=[]):void;
+	abstract protected function log(string $inp,Severity $severity,array $full_stack_data):void;
 	
 	/**
 	 * Translate to string the input, how to output? that depends on how
 	 * you implemented the `log` method
-	 *
-	 * @param mixed $inp
-	 * @param int $severity
-	 * @param bool $full_stack
 	 */
-	protected function tlog($inp,int $severity,bool $full_stack=false):void{
+	protected function tlog(mixed $inp,Severity $severity,bool $full_stack):void{
 	    $text_inp        = '';
 	    $full_stack_data = [];
 	    
@@ -94,7 +57,7 @@ abstract class aLogHandler{
 		    $text_inp = '[NULL input]';
 			
 		}elseif($inp instanceof \Throwable){
-		    $text_inp = $inp . '';//cast to string
+		    $text_inp = (string)$inp;//cast to string
 			
 		}elseif(!is_string($inp) && !is_numeric($inp)){
 			if($this->use_low_memory_footprint){
@@ -109,17 +72,18 @@ abstract class aLogHandler{
 			}
 			
 		} else {
-		    $text_inp = $inp.'';
+		    $text_inp = (string)$inp;
 		}
 		
 		//---------------------------------------------------------------
 		
 		if($full_stack){
-			$full_stack_data['session']   = $_SESSION ?? [];
-			$full_stack_data['request']   = $_REQUEST;//it is always set
-			$full_stack_data['request']['AND THE RAW BODY IS'] = file_get_contents('php://input');
-			$full_stack_data['server']    = $_SERVER;
-			$full_stack_data['subscribers']  = $this->get_full_stack_subscribers_data();
+			$full_stack_data = [
+			    'session'     => $_SESSION ?? [],
+			    'request'     => ['AND THE RAW BODY IS'=>file_get_contents('php://input')] + $_REQUEST,
+			    'server'      => $_SERVER,
+			    'subscribers' => $this->get_full_stack_subscribers_data()
+			];
 		}
 		
 		//---------------------------------------------------------------
@@ -128,15 +92,16 @@ abstract class aLogHandler{
 	}
 
 	/**
-	 * @param string $log_name
-	 * @param int $verbosity_level
-	 * @param string $endpoint
+	 * @param string $log_name the file name in case of the File* loggers
+	 * @param string $endpoint where the log is written to: folder, db, rest server etc. Use a DSN if it needs more than one value
+	 * @param bool $use_low_memory_footprint do not dump big values completely
 	 */
-	final public function __construct(string $log_name,int $verbosity_level,string $endpoint='',bool $use_low_memory_footprint=false){
-		$this->log_name 				= $log_name;
-		$this->verbosity_level 			= $verbosity_level;
-		$this->endpoint 		    	= $endpoint;
-		$this->use_low_memory_footprint = $use_low_memory_footprint;
+	final public function __construct(
+	    protected readonly string $log_name,
+	    protected readonly Severity $verbosity,
+	    protected readonly string $endpoint='',
+	    protected private(set) bool $use_low_memory_footprint=false
+	){
 		$this->init();
 	}
 	
@@ -169,16 +134,16 @@ abstract class aLogHandler{
 	 * $myDb = new db();
 	 * $logger->full_stack_subscribe(fn()=>$myDb->send_to_log(),'MyDB data');
 	 * 
-	 * @param callable $func
+	 * @param callable():mixed $func
 	 * @param string $label
 	 */
 	public function full_stack_subscribe(callable $func,string $label):void{
-	    $this->full_stack_subscribers[$label] = $func;
+	    $this->full_stack_subscribers[$label] = $func(...);
 	}
 	
 	/**
 	 * Loops on callables and put it into an array
-	 * @return array<mixed>
+	 * @return array<string,string>
 	 */
 	protected function get_full_stack_subscribers_data():array{
 	    $debug_data = [];
@@ -189,56 +154,39 @@ abstract class aLogHandler{
 	}
 	
 	/**
-	 * 
-	 * @param mixed $inp
+	 * Is this severity logged? Ask before you build an expensive message.
 	 */
+	public function logs(Severity $severity):bool{
+		return $severity->value <= $this->verbosity->value;
+	}
+
 	public function debug(mixed $inp):void{
-		if($this->verbosity_level >= self::VERBOSITY_LVL_DEBUG){
-			$this->tlog($inp,self::VERBOSITY_LVL_DEBUG);
+		if($this->logs(Severity::Debug)){
+			$this->tlog($inp,Severity::Debug,false);
 		}
 	}
 	
-	/**
-	 * 
-	 * @param mixed $inp
-	 * @param bool $full_stack
-	 */
 	public function info(mixed $inp,bool $full_stack):void{
-		if($this->verbosity_level >= self::VERBOSITY_LVL_INFO){
-			$this->tlog($inp,self::VERBOSITY_LVL_INFO,$full_stack);
+		if($this->logs(Severity::Info)){
+			$this->tlog($inp,Severity::Info,$full_stack);
 		}
 	}
 	
-	/**
-	 * 
-	 * @param mixed $inp
-	 * @param bool $full_stack
-	 */
 	public function warning(mixed $inp,bool $full_stack):void{
-		if($this->verbosity_level >= self::VERBOSITY_LVL_WARNING){
-			$this->tlog($inp,self::VERBOSITY_LVL_WARNING,$full_stack);
+		if($this->logs(Severity::Warning)){
+			$this->tlog($inp,Severity::Warning,$full_stack);
 		}
 	}
 
-	/**
-	 * 
-	 * @param mixed $inp
-	 * @param bool $full_stack
-	 */
 	public function error(mixed $inp,bool $full_stack):void{
-		if($this->verbosity_level >= self::VERBOSITY_LVL_ERROR){
-			$this->tlog($inp,self::VERBOSITY_LVL_ERROR,$full_stack);
+		if($this->logs(Severity::Error)){
+			$this->tlog($inp,Severity::Error,$full_stack);
 		}
 	}
 	
-	/**
-	 * 
-	 * @param mixed $inp
-	 * @param bool $full_stack
-	 */
 	public function fatal(mixed $inp,bool $full_stack):void{
-		if($this->verbosity_level >= self::VERBOSITY_LVL_FATAL){
-			$this->tlog($inp,self::VERBOSITY_LVL_FATAL,$full_stack);
+		if($this->logs(Severity::Fatal)){
+			$this->tlog($inp,Severity::Fatal,$full_stack);
 		}
 	}
 	

@@ -1,89 +1,50 @@
 <?php
-/**
- * 
- * @param mixed $var
- */
+declare(strict_types=1);
+
 function dbg(mixed $var):void{
     \ZimLogger\MainZim::$GlobalLogger->debug($var);
 }
 
-/**
- * 
- * @param mixed $var
- */
-function dbgd(mixed $var):void{
+function dbgd(mixed $var):never{
     dbg($var);
     die;
 }
 
-/**
- * @param string|int $n
- */
-function dbgn(string|int $n):void{
-    dbg('===================' . $n . '===================');
+function dbgn(\Stringable|string|int|float|bool|null $title):void{
+    dbg('===================' . $title . '===================');
 }
 
-/**
- * @param string|int $n
- */
-function dbgnd(string|int $n):never{
-    dbgn($n);
+function dbgnd(\Stringable|string|int|float|bool|null $title):never{
+    dbgn($title);
     die;
 }
 
-/**
- * @param string|int $n
- * @param mixed $var
- */
-function dbgr(string|int $n,mixed $var):void{
-    dbgn($n);
+function dbgr(\Stringable|string|int|float|bool|null $title,mixed $var):void{
+    dbgn($title);
     dbg($var);
 }
 
-/**
- * @param string $n
- * @param mixed $var
- */
-function dbgrd(string|int $n,mixed $var):never{
-    dbgr($n,$var);
+function dbgrd(\Stringable|string|int|float|bool|null $title,mixed $var):never{
+    dbgr($title,$var);
     die;
 }
 
-/**
- * @param mixed $inp
- */
 function debug(mixed $inp):void {
     \ZimLogger\MainZim::$GlobalLogger->debug($inp);
 }
 
-/**
- * @param mixed $inp
- * @param bool $full_stack
- */
 function info(mixed $inp,bool $full_stack=false):void {
     \ZimLogger\MainZim::$GlobalLogger->info($inp, $full_stack);
 }
 
-/**
- * @param mixed $inp
- * @param bool $full_stack
- */
 function warning(mixed $inp,bool $full_stack=false):void {
     \ZimLogger\MainZim::$GlobalLogger->warning($inp, $full_stack);
 }
 
-/**
- * @param mixed $inp
- * @param bool $full_stack
- */
 function error(mixed $inp,bool $full_stack=false):void{
     \ZimLogger\MainZim::$GlobalLogger->error($inp, $full_stack);
 }
 
-/**
- * @param mixed $inp
- * @param bool $full_stack
- */
 function fatal(mixed $inp,bool $full_stack=false):void{
     \ZimLogger\MainZim::$GlobalLogger->fatal($inp, $full_stack);
 }

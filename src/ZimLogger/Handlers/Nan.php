@@ -1,4 +1,10 @@
-<?php namespace ZimLogger\Handlers;
+<?php
+declare(strict_types=1);
+
+namespace ZimLogger\Handlers;
+
+use ZimLogger\Severity;
+
 /**
  * Not a real logger -> this is a sink
  * 
@@ -6,12 +12,8 @@
  */
 class Nan extends aLogHandler{
     	
-    /**
-     * 
-     * {@inheritDoc}
-     * @see \ZimLogger\Handlers\aLogHandler::log()
-     */
-    protected function log(string $inp,int $severity,array $full_stack_data = []):void{
+    #[\Override]
+    protected function log(string $inp,Severity $severity,array $full_stack_data):void{
         //abba nagila
 	}
 }

@@ -1,24 +1,22 @@
-<?php namespace ZimLogger\Handlers;
+<?php
+declare(strict_types=1);
+
+namespace ZimLogger\Handlers;
+
+use ZimLogger\Severity;
+
 class ColoredStdout extends aLogHandler{
    
-    /**
-     * 
-     * @var array<int,string>
-     */
-    private array $verbosity_to_color_map = [
-        self::VERBOSITY_LVL_DEBUG	=> "\033[0;39m",//green
-        self::VERBOSITY_LVL_INFO	=> "\033[1;35m",//light purple
-        self::VERBOSITY_LVL_WARNING	=> "\033[1;33m",//yellow
-        self::VERBOSITY_LVL_ERROR	=> "\033[1;31m",//light red
-        self::VERBOSITY_LVL_FATAL   => "\033[0;31m"//red
-    ];
-    
-	/**
-	 * {@inheritDoc}
-	 * @see \ZimLogger\Streams\aLogStream::log()
-	 */
-	protected function log(mixed $inp,int $severity,array $full_stack_data = []):void{
-	    echo "{$this->verbosity_to_color_map[$severity]}[{$severity}] {$inp}\n","\033[0;39m";
+    #[\Override]
+    protected function log(string $inp,Severity $severity,array $full_stack_data):void{
+	    $color = match($severity){
+	        Severity::Debug   => "\033[0;39m",//terminal default
+	        Severity::Info    => "\033[1;35m",//light purple
+	        Severity::Warning => "\033[1;33m",//yellow
+	        Severity::Error   => "\033[1;31m",//light red
+	        Severity::Fatal   => "\033[0;31m" //red
+	    };
+	    echo "{$color}[{$severity->value}] {$inp}\n","\033[0;39m";
 	}
 	
 }

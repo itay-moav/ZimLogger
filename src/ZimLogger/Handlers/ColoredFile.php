@@ -1,16 +1,23 @@
-<?php namespace ZimLogger\Handlers;
+<?php
+declare(strict_types=1);
+
+namespace ZimLogger\Handlers;
+
+use ZimLogger\Severity;
+
 class ColoredFile extends aLogHandler{
-    const   VI_COLOR__RED   = 9,
-            VI_COLOR__BLUE  = 12,
+
+    protected string $file_name = '';
+    private const int VI_COLOR__RED   = 9,
             VI_COLOR__GREEN = 2,
             VI_COLOR__WHITE = 14,
             VI_COLOR__GRAY  = 7
     ;
     
     /**
-     * @var array<string>
+     * @var list<string>
      */
-    static private array $sql_keywords = [
+    private const array SQL_KEYWORDS = [
                             '/INSERT INTO/', 
                             '/UPDATE/',
                             '/VALUES/',
@@ -48,38 +55,32 @@ class ColoredFile extends aLogHandler{
         
     ];
     
-    /**
-     * {@inheritDoc}
-     * @see \ZimLogger\Handlers\aLogHandler::init()
-     */
+    #[\Override]
     protected function init():void{
-        $this->log_name = $this->endpoint . $this->log_name . @date('m_d_Y', time()).'.log';
+        $this->file_name = $this->endpoint . $this->log_name . date('m_d_Y') . '.log';
 	}
 	
-	/**
-	 * {@inheritDoc}
-	 * @see \ZimLogger\Handlers\aLogHandler::log()
-	 */
-	protected function log(string $inp,int $severity,array $full_stack_data = []):void{
+    #[\Override]
+    protected function log(string $inp,Severity $severity,array $full_stack_data):void{
 	    //TODO move to a formatter later.
 	    $inp = str_replace("\t","    ",$inp);
-	    if($severity == self::VERBOSITY_LVL_DEBUG){
+	    if($severity === Severity::Debug){
 	        $severity_out = self::colorize($inp,self::VI_COLOR__GREEN);
-	        $inp = preg_replace(self::$sql_keywords,self::colorize("$0",self::VI_COLOR__WHITE),$inp);// var_dump($inp);
+	        $inp = preg_replace(self::SQL_KEYWORDS,self::colorize("$0",self::VI_COLOR__WHITE),$inp) ?? $inp;
 	    }else{
 	        $severity_out = self::colorize($inp,self::VI_COLOR__RED);
 	    }
 	    	
-	    if($severity < self::VERBOSITY_LVL_INFO){
+	    if($severity->value < Severity::Info->value){
 	        $inp = $inp?:' INP IS EMPTY? ';
 	        $inp = self::colorize($inp,self::VI_COLOR__RED);
 	    }
 	    
-		$stream = fopen($this->log_name, 'a');
+		$stream = fopen($this->file_name, 'a');
 		if(!$stream){
-		    throw new \Exception("Could not open log file [{$this->log_name}]");
+		    throw new \Exception("Could not open log file [{$this->file_name}]");
 		}
-		fwrite($stream, "[{$severity_out}][" . self::colorize(@date('h:i:s', time()),self::VI_COLOR__GRAY) . "] " . $inp . PHP_EOL);
+		fwrite($stream, "[{$severity_out}][" . self::colorize(date('h:i:s'),self::VI_COLOR__GRAY) . "] " . $inp . PHP_EOL);
 		
 		if($full_stack_data){
 		    fwrite($stream, "[FULL STACK] \n" . print_r($full_stack_data,true) . PHP_EOL);
@@ -87,11 +88,6 @@ class ColoredFile extends aLogHandler{
 		fclose($stream);
 	}
 	
-	/**
-	 * @param string $txt
-	 * @param int $color
-	 * @return string
-	 */
 	static private function colorize(string $txt,int $color):string{
 	    return "\033[38;5;{$color}m{$txt}\033[0m";
 	}
