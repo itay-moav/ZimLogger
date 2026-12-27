@@ -15,6 +15,8 @@ class File extends aTextHandler{
 
     private string $open_file = '';
 
+    private int|false $open_inode = false;
+
     /**
      * Asked for every entry, so the name may change while the process runs.
      */
@@ -47,19 +49,18 @@ class File extends aTextHandler{
      */
     private function stream():mixed{
         $file = $this->file_name();
-        if($file === $this->open_file && is_resource($this->stream) && self::is_same_file($file,$this->stream)){
+        if($file === $this->open_file && is_resource($this->stream) && $this->is_same_file($file)){
             return $this->stream;
         }
         $this->stream    = null;
         $this->open_file = $file;
-        return $this->stream = @fopen($file,'a') ?: null;
+        $this->stream    = @fopen($file,'a') ?: null;
+        $this->open_inode = $this->stream === null ? false : (fstat($this->stream)['ino'] ?? false);
+        return $this->stream;
     }
 
-    /**
-     * @param resource $stream
-     */
-    private static function is_same_file(string $file,mixed $stream):bool{
+    private function is_same_file(string $file):bool{
         clearstatcache(true,$file);
-        return is_file($file) && fileinode($file) === (fstat($stream)['ino'] ?? null);
+        return is_file($file) && fileinode($file) === $this->open_inode;
     }
 }
