@@ -20,7 +20,7 @@ class ColoredFile extends File{
     #[\Override]
     protected function prefix(Severity $severity):string{
         $severity_out = self::color((string)$severity->value,$severity === Severity::Debug ? self::GREEN : self::RED);
-        return "[{$severity_out}][" . self::color(date('h:i:s'),self::GRAY) . "] [{$this->call_sig}] ";
+        return "[{$severity_out}][" . self::color(date('H:i:s'),self::GRAY) . "] [{$this->call_sig}] ";
     }
 
     #[\Override]

@@ -16,6 +16,10 @@ abstract class aLogHandler{
     private const int LOW_MEMORY_DEPTH    = 3;
     private const int LOW_MEMORY_ITEMS    = 20;
     private const int RAW_BODY_MAX_LENGTH = 65536;
+    private const int REDACT_DEPTH        = 10;
+    private const int MAX_NESTED_ENTRIES  = 2;
+    private const string SECRET_KEYS      = '/passw|(^|_)pass$|pwd|_pw$|passphrase|secret|token|authorization|cookie|api[-_]?key|private[-_]?key/i';
+
     /**
      * Links entries of different loggers. Part of the log line.
      */
@@ -25,6 +29,12 @@ abstract class aLogHandler{
      * @var array<string,\Closure():mixed>
      */
     private array $full_stack_subscribers = [];
+
+    /**
+     * How many entries are being written right now. More than one means that a handler or a subscriber logs by itself.
+     * A counter and not a flag: a fatal error skips the finally block, and the shutdown function must still be able to log.
+     */
+    private int $open_entries = 0;
 
     private readonly bool $debug_on;
 
@@ -113,7 +123,15 @@ abstract class aLogHandler{
     }
 
     private function process(mixed $inp,Severity $severity,bool $full_stack):void{
-        $this->log($this->to_text($inp),$severity,$full_stack ? $this->full_stack_data() : []);
+        if($this->open_entries === self::MAX_NESTED_ENTRIES){
+            return;
+        }
+        $this->open_entries++;
+        try{
+            $this->log($this->to_text($inp),$severity,$full_stack ? $this->full_stack_data() : []);
+        }finally{
+            $this->open_entries--;
+        }
     }
 
     private function to_text(mixed $inp):string{
@@ -158,6 +176,9 @@ abstract class aLogHandler{
     }
 
     /**
+     * Values of keys like password, token or cookie are always hidden, on purpose without a switch.
+     * Not covered: secrets inside a message, an object or the data of a subscriber.
+     *
      * @return FullStack
      */
     private function full_stack_data():array{
@@ -169,8 +190,56 @@ abstract class aLogHandler{
             $body = '';
             $request['THE RAW BODY IS TOO BIG'] = $server['CONTENT_LENGTH'] ?? 'unknown size';
         }
+        $is_secret = [];
+        $session   = self::redact($session,$is_secret,self::REDACT_DEPTH) ?? $session;
+        $request   = self::redact($request,$is_secret,self::REDACT_DEPTH) ?? $request;
+        $server    = self::redact($server,$is_secret,self::REDACT_DEPTH) ?? $server;
+        $body      = self::redact_body($body,$is_secret);
         $request['AND THE RAW BODY IS'] = $body;
         return ['session'=>$session,'request'=>$request,'server'=>$server,'subscribers'=>$this->subscribers_data()];
+    }
+
+    /**
+     * @param array<mixed> $data
+     * @param array<string,bool> $is_secret keys that were checked already, big sessions repeat the same keys
+     * @return array<mixed>|null null if there is nothing to hide, so clean data is never copied
+     */
+    private static function redact(array $data,array &$is_secret,int $depth):?array{
+        $clean = null;
+        foreach($data as $key=>$value){
+            if(is_string($key) && ($is_secret[$key] ??= preg_match(self::SECRET_KEYS,$key) === 1)){
+                $new = '[REDACTED]';
+            }elseif(is_array($value)){
+                $new = $depth > 1 ? self::redact($value,$is_secret,$depth-1) : '[TOO DEEP]';
+            }else{
+                continue;
+            }
+            if($new !== null){
+                if($clean === null){//value by value: a copy of $data shares its references, writing to it changes the live session
+                    $clean = [];
+                    foreach($data as $k=>$v){
+                        $clean[$k] = $v;
+                    }
+                }
+                $clean[$key] = $new;
+            }
+        }
+        return $clean;
+    }
+
+    /**
+     * @param array<string,bool> $is_secret
+     */
+    private static function redact_body(string $body,array &$is_secret):string{
+        if($body === ''){
+            return '';
+        }
+        $json = json_decode($body,true,flags:JSON_BIGINT_AS_STRING);
+        if(!is_array($json)){
+            return '[' . strlen($body) . ' bytes, not JSON]';//a form is already in $_REQUEST
+        }
+        $clean = self::redact($json,$is_secret,self::REDACT_DEPTH);
+        return $clean === null ? $body : (string)json_encode($clean,JSON_PARTIAL_OUTPUT_ON_ERROR);
     }
 
     /**
@@ -179,7 +248,11 @@ abstract class aLogHandler{
     private function subscribers_data():array{
         $data = [];
         foreach($this->full_stack_subscribers as $label=>$subscriber){
-            $data[$label] = $this->to_text($subscriber());
+            try{
+                $data[$label] = $this->to_text($subscriber());
+            }catch(\Throwable $e){//a broken data source must not lose the log entry
+                $data[$label] = 'SUBSCRIBER FAILED: ' . $e::class . ': ' . $e->getMessage();
+            }
         }
         return $data;
     }

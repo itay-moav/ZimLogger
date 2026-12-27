@@ -9,17 +9,57 @@ namespace ZimLogger\Handlers;
 class File extends aTextHandler{
 
     /**
+     * @var resource|null
+     */
+    private mixed $stream = null;
+
+    private string $open_file = '';
+
+    /**
      * Asked for every entry, so the name may change while the process runs.
      */
     protected function file_name():string{
         return $this->endpoint . $this->log_name . date('m_d_Y') . '.log';
     }
 
+    /**
+     * A log that can not be written must not break the app, the entry goes to the PHP error log.
+     * No flock: one write in append mode stays in one piece, and a lock can block every other process.
+     */
     #[\Override]
     protected function write(string $entry):void{
-        $file = $this->file_name();
-        if(file_put_contents($file,$entry,FILE_APPEND) === false){
-            throw new \Exception("Could not write [{$file}]");
+        try{//an error handler of the app may throw, even with @
+            $stream  = $this->stream();
+            $written = $stream !== null && @fwrite($stream,$entry) === strlen($entry);
+        }catch(\Throwable){
+            $written = false;
         }
+        if(!$written){
+            $this->stream = null;
+            error_log("ZimLogger could not write [{$this->open_file}]: " . substr($entry,0,1000));
+        }
+    }
+
+    /**
+     * Stays open between entries. Opened again if the name changed, or if the file was deleted or renamed.
+     *
+     * @return resource|null
+     */
+    private function stream():mixed{
+        $file = $this->file_name();
+        if($file === $this->open_file && is_resource($this->stream) && self::is_same_file($file,$this->stream)){
+            return $this->stream;
+        }
+        $this->stream    = null;
+        $this->open_file = $file;
+        return $this->stream = @fopen($file,'a') ?: null;
+    }
+
+    /**
+     * @param resource $stream
+     */
+    private static function is_same_file(string $file,mixed $stream):bool{
+        clearstatcache(true,$file);
+        return is_file($file) && fileinode($file) === (fstat($stream)['ino'] ?? null);
     }
 }

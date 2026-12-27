@@ -20,7 +20,7 @@ abstract class aTextHandler extends aLogHandler{
      * Log shippers parse this, do not change it: [severity][HH:MM:SS] [signature] message
      */
     protected function prefix(Severity $severity):string{
-        return "[{$severity->value}][" . date('h:i:s') . "] [{$this->call_sig}] ";
+        return "[{$severity->value}][" . date('H:i:s') . "] [{$this->call_sig}] ";
     }
 
     protected function text(string $inp,Severity $severity):string{

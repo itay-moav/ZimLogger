@@ -32,10 +32,11 @@ final class MainZim{
     private function __construct(){}
 
     /**
-     * Loads the global functions dbg(), error() etc.
+     * Loads the global functions dbg(), error() etc. Until a logger is set they write warnings and up to stderr.
      */
     public static function include_shortcuts():void{
-        require __DIR__ . '/shortcuts.php';
+        self::$GlobalLogger ??= new StdError('zim_no_logger_set',Severity::Warning);
+        require_once __DIR__ . '/shortcuts.php';
     }
 
     /**
