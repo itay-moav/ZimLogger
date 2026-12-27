@@ -178,4 +178,4 @@ env -i PATH="$PATH" HOME="$HOME" php -d memory_limit=1G bench/bench.php [folder 
 composer demo
 ```
 
-CI also checks that the tests run 100% of the lines. That needs the pcov or xdebug extension: `vendor/bin/phpunit --coverage-text`.
+CI also checks that the tests run 100% of the lines. That needs the pcov or xdebug extension: `php -d pcov.directory=. vendor/bin/phpunit --coverage-text`.

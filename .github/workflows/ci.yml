@@ -13,6 +13,7 @@ jobs:
         with:
           php-version: '8.5'
           coverage: pcov
+          ini-values: pcov.directory=${{ github.workspace }} # the default is src, without the demo
       - run: composer validate --no-check-publish
       - run: composer install --no-interaction --no-progress
       - name: PHPUnit, 100% line coverage
