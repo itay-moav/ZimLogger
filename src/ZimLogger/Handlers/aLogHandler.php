@@ -17,6 +17,7 @@ abstract class aLogHandler{
     private const int LOW_MEMORY_ITEMS    = 20;
     private const int RAW_BODY_MAX_LENGTH = 65536;
     private const int REDACT_DEPTH        = 10;
+    private const int REDACT_TEXT_DEPTH   = 20;
     private const int MAX_NESTED_ENTRIES  = 2;
     private const string SECRET_KEYS      = '/passw|(^|_)pass\d*$|pwd|(^|_)pw$|passphrase|passcode|credential|jwt|dsn$|secret|token|authorization|auth_digest|cookie|(api|access|private)[-_]?key/i';
 
@@ -253,6 +254,9 @@ abstract class aLogHandler{
      * Hides the value in token=value and the user and password in scheme://user:password@host.
      */
     private static function redact_text(string $text):string{
+        if(preg_match('/^--?([^\s=]+)=/',$text,$option) === 1 && preg_match(self::SECRET_KEYS,$option[1]) === 1){
+            return $option[0] . '[REDACTED]';//one argument is one value, also with spaces in it
+        }
         if(str_contains($text,'://')){
             $text = preg_replace('~://[^\s/?#]+@~','://[REDACTED]@',$text) ?? '[REDACTED]';
         }
@@ -261,7 +265,8 @@ abstract class aLogHandler{
         }
         return preg_replace_callback('/([^?&;\s=]+)=([^&;\s#]*)/',static function(array $m):string{
             $key = trim(strtr(rawurldecode($m[1]),'[]','__'),'-_');//user[pass] and --pass
-            return $m[1] . '=' . (preg_match(self::SECRET_KEYS,$key) === 1 ? '[REDACTED]' : self::redact_text($m[2]));
+            $hide = preg_match(self::SECRET_KEYS,$key) === 1 || substr_count($m[2],'=') > self::REDACT_TEXT_DEPTH;//a visitor can send a=a=a=... to use up the memory
+            return $m[1] . '=' . ($hide ? '[REDACTED]' : self::redact_text($m[2]));
         },$text) ?? '[REDACTED]';
     }
 

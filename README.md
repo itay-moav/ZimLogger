@@ -91,7 +91,7 @@ These values are written as `[REDACTED]`. There is no switch to turn it off.
 - In `$_REQUEST`: every value that is also a cookie.
 - In the texts of `$_SERVER`: the same keys in a query string or an argument (`token=...`, `--password=...`), and the user and password of a URL (`mysql://user:password@host`).
 
-A body that is not JSON is not written, only its size.
+A body that is not JSON, or is bigger than 64 KB, is not written, only its size.
 
 ### What is not hidden
 

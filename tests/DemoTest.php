@@ -16,7 +16,7 @@ final class DemoTest extends TestCase{
     protected function setUp():void{
         MainZim::include_shortcuts();
         $this->server = $_SERVER;
-        $_SERVER = ['REQUEST_URI'=>'/order?token=s1'];
+        $_SERVER = ['REQUEST_URI'=>'/order?token=never-in-the-log'];
     }
 
     protected function tearDown():void{
@@ -42,7 +42,7 @@ final class DemoTest extends TestCase{
         $log = implode('',$l->entries);
         self::assertStringContainsString($logged,$log);
         self::assertSame($drink === 'tea',str_contains($log,'[last_query] => SELECT cups'));
-        self::assertStringNotContainsString('s1',$log);
+        self::assertStringNotContainsString('never-in-the-log',$log);
     }
 
     public function test_json_lines():void{

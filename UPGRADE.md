@@ -32,7 +32,8 @@ The last line deletes every `*.php.bak` outside `vendor`, also those that were t
 Then search for what the script does not change:
 
 ```bash
-git grep -nE '\b(debug|dbgd|dbgnd|dbgrd)\(|globalLoggerUseLowMemoryFootprint|full_stack_subscribe_to_default|VERBOSITY_LVL_|verbosity_level' -- '*.php'
+git grep -nE '\b(debug|dbgd|dbgnd|dbgrd)\(|LoggerUseLowMemoryFootprint|full_stack_subscribe_to_default|VERBOSITY_LVL_|verbosity_level|aLogStream|target_stream' -- '*.php'
+git grep -nE '(severity|verbosity) *[<>]|[<>]=? *\\?(ZimLogger\\)?Severity::' -- '*.php'   # needs ->value on both sides
 git grep -nE 'setGlobalLogger\(|MainZim::factory\(' -- '*.php'   # is the verbosity from 0 to 4?
 ```
 
@@ -43,7 +44,7 @@ git grep -nE 'setGlobalLogger\(|MainZim::factory\(' -- '*.php'   # is the verbos
 | `MainZim::factory2()` | `MainZim::factory()` |
 | `debug($x)` | `dbg($x)` |
 | `dbgd($x)`, `dbgnd($t)`, `dbgrd($t,$x)` | `dbg($x); die;`, `dbgn($t); die;`, `dbgr($t,$x); die;` |
-| `MainZim::globalLoggerUseLowMemoryFootprint()` | `MainZim::$GlobalLogger->setUseLowMemoryFootprint(true)` |
+| `MainZim::globalLoggerUseLowMemoryFootprint()`, `currentLoggerUseLowMemoryFootprint()` (1.x) | `MainZim::$GlobalLogger->setUseLowMemoryFootprint(true)` |
 | `MainZim::full_stack_subscribe_to_default($f,$label)` | `MainZim::$GlobalLogger->full_stack_subscribe($f,$label)` |
 | `aLogHandler::VERBOSITY_LVL_*` | `\ZimLogger\Severity::Fatal`, `Error`, `Warning`, `Info`, `Debug` |
 
@@ -66,8 +67,11 @@ Nothing changes: the verbosity is a number and the handler a short name or a cla
 | `aLogHandler::VERBOSITY_LVL_ERROR` | `\ZimLogger\Severity::Error` |
 | `$this->verbosity_level`, a number | `$this->verbosity`, a `Severity`. The number is `$this->verbosity->value` |
 | `log(string $inp,int $severity,array $full_stack_data=[])` | `log(string $inp,Severity $severity,array $full_stack_data)`. **`"[{$severity}]"` is now a fatal error**, write `"[{$severity->value}]"` |
+| `$severity < self::VERBOSITY_LVL_INFO` | `$severity->value < \ZimLogger\Severity::Info->value`. **Without `->value` it is always false, without an error** |
+| `new File('app_',4,...)` | `new File('app_',\ZimLogger\Severity::Debug,...)`. Only `factory()` and `setGlobalLogger()` take a number |
 | A map with the levels as array keys | An enum cannot be an array key, use `match` |
 | `init()` changes `$this->log_name` or `$this->endpoint` | They are readonly. Override `File::file_name()`, or use a property of your own |
+| `$this->log_name` in a subclass of `File` is the complete path | Only the log name. The path is `$this->file_name()` |
 | `tlog()`, `get_full_stack_subscribers_data()`, `$this->full_stack_subscribers` | Removed. An old override of them is never called, without an error |
 | Overriding `setCallSignature()` or `full_stack_subscribe()` | They are final |
 | `log()` opens, formats and writes | Extend `aTextHandler` and implement only `write()` |
@@ -80,7 +84,7 @@ The first line of a `File` entry keeps its format. These things look different:
 |---|---|
 | 12-hour time | 24-hour time |
 | Passwords, tokens and cookies in a full stack | `[REDACTED]`, see the README for what this covers |
-| The raw body of a form in a full stack | Only its size. The fields are in `request` |
+| A raw body that is not JSON, or is bigger than 64 KB, in a full stack | Only its size. The fields of a POST form are in `request` |
 | `null` is logged as `NULL` (1.x) | `[NULL input]` |
 | `StdError` prints the signature only if there is one | Always, the same line as `File` |
 | A line of `=` around `FULL STACK` in `Stdio`, a space after `[FULL STACK]` in `File` | `[FULL STACK]` in every text handler |

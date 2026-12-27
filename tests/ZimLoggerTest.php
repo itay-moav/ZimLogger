@@ -532,6 +532,8 @@ final class ZimLoggerTest extends TestCase{
         yield 'database'     => ['mysql://root:s1@s2@db:3306/shop','mysql://[REDACTED]@db:3306/shop'];
         yield 'pdo'          => ['mysql:host=db;password=s1','mysql:host=db;password=[REDACTED]'];
         yield 'mail in path' => ['https://x.y/u/me@z.com?q=a=b','https://x.y/u/me@z.com?q=a=b'];
+        yield 'argument'     => ['--password=s1 s2#s3&s4','--password=[REDACTED]'];
+        yield 'nested'       => ['x=' . str_repeat('a=',50000) . '1&b=2','x=[REDACTED]&b=2'];
         yield 'plain'        => ['text/html;q=0.9, */*','text/html;q=0.9, */*'];
     }
 
