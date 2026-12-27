@@ -179,3 +179,7 @@ composer demo
 ```
 
 CI also checks that the tests run 100% of the lines. That needs the pcov or xdebug extension: `php -d pcov.directory=. vendor/bin/phpunit --coverage-text`.
+
+## License
+
+[MIT](LICENSE): use it and change it as you like, without any warranty or liability.

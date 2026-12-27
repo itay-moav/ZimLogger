@@ -10,6 +10,7 @@ Needs PHP 8.5.14. Public functions were removed, so read [UPGRADE.md](UPGRADE.md
 - `aTextHandler`: a handler only implements `write()`.
 - `logs()`, to ask if a level is logged before building an expensive message.
 - Passwords, tokens and cookies are hidden in a full stack, always.
+- The MIT license.
 - A demo app, tests with 100% line coverage, and a benchmark. None of them is installed in your app.
 
 ### Changed

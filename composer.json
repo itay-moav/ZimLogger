@@ -2,6 +2,7 @@
 	"name": "director-moav/zimlogger",
 	"description": "Zim Logger is a simple log FW with 5 levels of verbosity",
 	"type": "library",
+	"license": "MIT",
 	"keywords": [
 		"framework",
 		"php",
